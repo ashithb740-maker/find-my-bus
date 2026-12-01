@@ -41,6 +41,15 @@ export default function AlertsScreen(){
    if(Platform.OS==="web"){if(globalThis.Notification?.permission==="granted")new globalThis.Notification(title,{body,tag:alert.id});}
    else void Notifications.scheduleNotificationAsync({content:{title,body,data:{busId:bus.id,stopName:alert.stopName}},trigger:null});
   }
+  for(const bus of buses){
+   const key="delay:"+bus.id;
+   if(bus.status!=="DELAYED"){sent.current.delete(key);continue;}
+   if(!bus.gpsLive||bus.gpsOffRoute||Date.now()-bus.lastUpdated>45000||sent.current.has(key))continue;
+   sent.current.add(key);
+   const title="Bus delay update",body=`${bus.id} is running behind its published timetable. Check live tracking for the latest position.`;
+   if(Platform.OS==="web"){if(globalThis.Notification?.permission==="granted")new globalThis.Notification(title,{body,tag:key});}
+   else void Notifications.scheduleNotificationAsync({content:{title,body,data:{busId:bus.id,type:"delay"}},trigger:null});
+  }
  },[enabled,alerts,buses]);
  const liveCount=alerts.filter(a=>buses.some(b=>b.id===a.busId&&b.gpsLive&&!b.gpsOffRoute&&Date.now()-b.lastUpdated<45000)).length;
  return <ScreenContainer className="px-5" edges={["top","left","right"]}><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{paddingBottom:32}}><ScreenHeader title="Arrival alerts" subtitle="Notifications based on actual driver GPS"/>
