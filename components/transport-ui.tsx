@@ -1,11 +1,11 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { router } from "expo-router";
 import React from "react";
-import { Pressable, StyleSheet, Text, View, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, Text, View, type ViewStyle, type LayoutChangeEvent } from "react-native";
 import { useColors } from "@/hooks/use-colors";
 
-export function Card({ children, style, className = "" }: { children: React.ReactNode; style?: ViewStyle; className?: string }) {
-  return <View style={style} className={`rounded-[24px] border border-border bg-surface p-4 ${className}`}>{children}</View>;
+export function Card({ children, style, className = "", onLayout }: { children: React.ReactNode; style?: ViewStyle; className?: string; onLayout?: (event: LayoutChangeEvent) => void }) {
+  return <View onLayout={onLayout} style={style} className={`rounded-[24px] border border-border bg-surface p-4 ${className}`}>{children}</View>;
 }
 
 export function PrimaryButton({ title, icon, onPress, variant = "primary", style }: { title: string; icon?: keyof typeof MaterialIcons.glyphMap; onPress: () => void; variant?: "primary" | "soft" | "outline"; style?: ViewStyle }) {
