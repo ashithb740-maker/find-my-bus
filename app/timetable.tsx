@@ -7,13 +7,13 @@ import { Card, EmptyState, ScreenHeader, StatusPill } from "@/components/transpo
 import { useColors } from "@/hooks/use-colors";
 import { useAppState } from "@/lib/app-state";
 
-export default function TimetableScreen() {
+function timeMinutes(value:string){const m=value.trim().match(/^(\\d{1,2}):(\\d{2})\\s*(AM|PM)?$/i);if(!m)return Number.MAX_SAFE_INTEGER;let h=Number(m[1])%12;if(m[3]?.toUpperCase()==="PM")h+=12;return h*60+Number(m[2]);}\nexport default function TimetableScreen() {
  const params=useLocalSearchParams<{route?:string}>(),colors=useColors();
  const {routes,trips,buses}=useAppState();
  const [selected,setSelected]=useState(String(params.route||""));
  const activeRoute=routes.find(r=>r.id===selected)??routes[0];
- const scheduled=useMemo(()=>trips.filter(t=>!activeRoute||t.routeId===activeRoute.id).sort((a,b)=>a.departureTime.localeCompare(b.departureTime)),[trips,activeRoute?.id]);
- const live=useMemo(()=>buses.filter(b=>!activeRoute||b.routeId===activeRoute.id),[buses,activeRoute?.id]);
+ const scheduled=useMemo(()=>trips.filter(t=>!activeRoute||t.routeId===activeRoute.id).sort((a,b)=>timeMinutes(a.departureTime)-timeMinutes(b.departureTime)),[trips,activeRoute?.id]);
+ const live=useMemo(()=>buses.filter(b=>(!activeRoute||b.routeId===activeRoute.id)&&b.gpsLive&&Date.now()-b.lastUpdated<45000),[buses,activeRoute?.id]);
  return <ScreenContainer className="px-5" edges={["top","left","right"]}><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{paddingBottom:32}}>
  <ScreenHeader title="Timetable" subtitle="Admin-published departures and live bus status"/>
  {routes.length>0?<ScrollView horizontal showsHorizontalScrollIndicator={false} className="mb-4"><View className="flex-row gap-2">{routes.map(r=><Pressable key={r.id} onPress={()=>setSelected(r.id)} style={{backgroundColor:(activeRoute?.id===r.id)?colors.primary:colors.surface,borderColor:colors.border}} className="rounded-full border px-4 py-2.5"><Text style={{color:activeRoute?.id===r.id?"#fff":colors.foreground}} className="text-xs font-black">{r.label}</Text></Pressable>)}</View></ScrollView>:null}
