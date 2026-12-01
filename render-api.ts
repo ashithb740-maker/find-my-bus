@@ -43,6 +43,7 @@ app.get("/api/transport", async (_req, res) => {
 });
 
 app.put("/api/transport", async (req, res) => {
+  if (!adminOK(req)) return res.status(401).json({ error: "Admin authentication required to change transport data." });
   const body = req.body;
   if (!body || !Array.isArray(body.routes) || !Array.isArray(body.trips) || !Array.isArray(body.buses)) {
     return res.status(400).json({ error: "Expected routes, trips and buses arrays" });
