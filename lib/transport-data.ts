@@ -115,3 +115,19 @@ export function planJourney(routes:Route[],trips:Trip[],from:string,to:string){
   }
   return matches.sort((x,y)=>x.trip.departureTime.localeCompare(y.trip.departureTime));
 }
+
+
+export function searchTransport(query:string,routes:Route[]=ROUTES,buses:LiveBus[]=BUS_SEEDS.map(hydrateBus),staticStops:Stop[]=STOPS){
+ const q=normalizeStopName(query);if(!q)return{buses:[] as LiveBus[],routes:[] as Route[],stops:[] as Stop[]};
+ const includes=(value:string|undefined)=>!!value&&normalizeStopName(value).includes(q);
+ const matchedBuses=buses.filter(bus=>[bus.id,bus.vehicle,bus.routeName,bus.routeId,...(bus.stopNames||[]),bus.currentStop,bus.nextStop].some(includes));
+ const matchedRoutes=routes.filter(route=>[route.id,route.label,route.origin,route.destination,...route.stopNames].some(includes));
+ const stopMap=new Map<string,Stop>();
+ for(const stop of staticStops)if(includes(stop.name)||includes(stop.area)||includes(stop.id))stopMap.set(stop.id,stop);
+ for(const route of routes)for(const stop of route.routeStops||[]){
+  if(!includes(stop.name))continue;
+  const id=slug(stop.name);
+  stopMap.set(id,{id,name:stop.name,area:route.label,latitude:Number(stop.latitude),longitude:Number(stop.longitude),facilities:[]});
+ }
+ return{buses:matchedBuses,routes:matchedRoutes,stops:[...stopMap.values()]};
+}
