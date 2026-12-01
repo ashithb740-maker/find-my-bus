@@ -16,7 +16,7 @@ export type BusSeed = {
 };
 export type LiveBus = BusSeed & {
   latitude: number; longitude: number; currentStop: string; nextStop: string;
-  eta: number; speed: number; heading: number; lastUpdated: number;
+  eta: number; speed: number; heading: number; lastUpdated: number; gpsLive?: boolean;
   /** Canonical progress from route origin to destination, independent of travel direction. */
   gpsProgress?: number; gpsOffRoute?: boolean; directionCandidate?: "FORWARD" | "REVERSE"; directionVotes?: number;
 };
@@ -91,7 +91,7 @@ export function progressFromCoordinates(stopNames:string[]|undefined,latitude:nu
   }return Math.max(0,Math.min(0.999,bestProgress));
 }
 function normalizeStopName(value:string){
-  const name=value.trim().toLocaleLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g,"").replace(/[.,()]/g," ").replace(/\\s+/g," ").trim();
+  const name=value.trim().toLocaleLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[.,()]/g," ").replace(/\s+/g," ").trim();
   const aliases:Record<string,string>={"subramanya":"subrahmanya","subrahmanya":"subrahmanya","subramanya temple":"subrahmanya","uppinangadi":"uppinangady","uppinangady":"uppinangady"};
   return aliases[name]??name;
 }
