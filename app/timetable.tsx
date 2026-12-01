@@ -7,7 +7,8 @@ import { Card, EmptyState, ScreenHeader, StatusPill } from "@/components/transpo
 import { useColors } from "@/hooks/use-colors";
 import { useAppState } from "@/lib/app-state";
 
-function timeMinutes(value:string){const m=value.trim().match(/^(\\d{1,2}):(\\d{2})\\s*(AM|PM)?$/i);if(!m)return Number.MAX_SAFE_INTEGER;let h=Number(m[1])%12;if(m[3]?.toUpperCase()==="PM")h+=12;return h*60+Number(m[2]);}\nexport default function TimetableScreen() {
+function timeMinutes(value:string){const m=value.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);if(!m)return Number.MAX_SAFE_INTEGER;let h=Number(m[1])%12;if(m[3]?.toUpperCase()==="PM")h+=12;return h*60+Number(m[2]);}
+export default function TimetableScreen() {
  const params=useLocalSearchParams<{route?:string}>(),colors=useColors();
  const {routes,trips,buses}=useAppState();
  const [selected,setSelected]=useState(String(params.route||""));
