@@ -3,38 +3,23 @@ import { router } from "expo-router";
 import React, { useMemo, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { ScreenContainer } from "@/components/screen-container";
-import { Card, SectionTitle, StatusPill } from "@/components/transport-ui";
+import { Card, EmptyState, SectionTitle, StatusPill } from "@/components/transport-ui";
 import { useColors } from "@/hooks/use-colors";
 import { useAppState } from "@/lib/app-state";
-import { DEMO_CENTER, distanceKm, STOPS } from "@/lib/transport-data";
+import { distanceKm, STOPS, slug } from "@/lib/transport-data";
 
-type Coordinates = { latitude: number; longitude: number };
-
-export default function NearbyScreen() {
-  const colors = useColors();
-  const { buses, demoLocation } = useAppState();
-  const [location, setLocation] = useState<Coordinates | null>(null);
-  const [locationMessage, setLocationMessage] = useState("");
-  const center = location ?? DEMO_CENTER;
-  const nearbyBuses = useMemo(() => buses.filter((bus) => bus.status !== "STOPPED").map((bus) => ({ bus, distance: distanceKm(center, bus) })).sort((a, b) => a.distance - b.distance), [buses, center]);
-  const nearbyStops = useMemo(() => STOPS.map((stop) => ({ stop, distance: distanceKm(center, stop) })).sort((a, b) => a.distance - b.distance).slice(0, 7), [center]);
-  const useDeviceLocation = async () => {
-    setLocationMessage("Requesting location permission…");
-    if (Platform.OS === "web") {
-      if (!globalThis.navigator?.geolocation) { setLocationMessage("Browser location is not available. Showing Mangaluru demo area."); return; }
-      globalThis.navigator.geolocation.getCurrentPosition(
-        (current) => { setLocation({ latitude: current.coords.latitude, longitude: current.coords.longitude }); setLocationMessage("Using your current location."); },
-        () => setLocationMessage("Location permission was not granted. Showing Mangaluru demo area."),
-        { enableHighAccuracy: false, timeout: 8000 },
-      );
-      return;
-    }
-    const Location = await import("expo-location");
-    const permission = await Location.requestForegroundPermissionsAsync();
-    if (permission.status !== "granted") { setLocationMessage("Location permission was not granted. Showing Mangaluru demo area."); return; }
-    const current = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
-    setLocation({ latitude: current.coords.latitude, longitude: current.coords.longitude });
-    setLocationMessage("Using your current location.");
-  };
-  return <ScreenContainer className="px-5" edges={["top", "left", "right"]}><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 30 }}><View className="flex-row items-center justify-between pt-2"><View><Text className="text-3xl font-black text-foreground">Nearby</Text><Text className="mt-1 text-sm text-muted">Find stops and buses around you.</Text></View><View style={{ backgroundColor: colors.primarySoft }} className="h-11 w-11 items-center justify-center rounded-full"><MaterialIcons name="my-location" size={21} color={colors.primary} /></View></View><View style={{ backgroundColor: colors.primarySoft }} className="mt-5 rounded-2xl px-4 py-3"><View className="flex-row items-center gap-2"><MaterialIcons name="location-on" size={17} color={colors.primary} /><Text style={{ color: colors.primary }} className="flex-1 text-xs font-bold">{location ? "Using your current device location." : demoLocation ? "Using Mangaluru demo area." : "Location is not available."}</Text><Pressable onPress={useDeviceLocation} className="rounded-lg bg-white px-2.5 py-1.5"><Text style={{ color: colors.primary }} className="text-[10px] font-black">USE MY LOCATION</Text></Pressable></View>{locationMessage ? <Text style={{ color: colors.primary }} className="mt-2 text-[10px] font-semibold">{locationMessage}</Text> : null}</View><View className="mt-6"><SectionTitle title="Nearby buses" /><View className="gap-3">{nearbyBuses.slice(0, 5).map(({ bus, distance }) => <Pressable key={bus.id} onPress={() => router.push(`/bus/${bus.id}`)}><Card><View className="flex-row items-center"><View style={{ backgroundColor: colors.primarySoft }} className="mr-3 h-11 w-11 items-center justify-center rounded-xl"><MaterialIcons name="directions-bus" size={21} color={colors.primary} /></View><View className="flex-1"><View className="flex-row items-center gap-2"><Text className="font-black text-foreground">{bus.id}</Text><StatusPill label={bus.status === "DELAYED" ? "DELAYED" : "LIVE"} tone={bus.status === "DELAYED" ? "warning" : "success"} /></View><Text className="mt-1 text-xs text-muted">{(distance * 1000).toFixed(0)} m away · {bus.currentStop}</Text></View><View className="items-end"><Text style={{ color: colors.primary }} className="text-lg font-black">{bus.eta} min</Text><Text className="text-[10px] text-muted">to {bus.nextStop}</Text></View></View></Card></Pressable>)}</View></View><View className="mt-6"><SectionTitle title="Nearby stops" /><View className="gap-3">{nearbyStops.map(({ stop, distance }) => <Pressable key={stop.id} onPress={() => router.push(`/stop/${stop.id}`)}><Card><View className="flex-row items-center"><View style={{ backgroundColor: colors.surfaceAlt }} className="mr-3 h-11 w-11 items-center justify-center rounded-xl"><MaterialIcons name="location-on" size={21} color={colors.primary} /></View><View className="flex-1"><Text className="font-black text-foreground">{stop.name}</Text><Text className="mt-1 text-xs text-muted">{(distance * 1000).toFixed(0)} m · {stop.area}</Text></View><MaterialIcons name="chevron-right" size={21} color={colors.muted} /></View></Card></Pressable>)}</View></View></ScrollView></ScreenContainer>;
+type Coordinates={latitude:number;longitude:number};
+export default function NearbyScreen(){
+ const colors=useColors(),{buses,routes}=useAppState();
+ const [location,setLocation]=useState<Coordinates|null>(null),[message,setMessage]=useState("");
+ const stops=useMemo(()=>{const all=new Map(STOPS.map(s=>[s.id,s]));for(const route of routes)for(const s of route.routeStops||[]){all.set(slug(s.name),{id:slug(s.name),name:s.name,area:route.label,latitude:s.latitude,longitude:s.longitude,facilities:[]});}return [...all.values()];},[routes]);
+ const liveBuses=useMemo(()=>buses.filter(b=>b.gpsLive&&!b.gpsOffRoute&&Date.now()-b.lastUpdated<45000),[buses]);
+ const nearbyBuses=useMemo(()=>location?liveBuses.map(bus=>({bus,distance:distanceKm(location,bus)})).sort((a,b)=>a.distance-b.distance):[],[liveBuses,location]);
+ const nearbyStops=useMemo(()=>location?stops.map(stop=>({stop,distance:distanceKm(location,stop)})).sort((a,b)=>a.distance-b.distance).slice(0,10):[],[stops,location]);
+ const locate=async()=>{setMessage("Requesting your location…");if(Platform.OS==="web"){if(!globalThis.navigator?.geolocation){setMessage("This browser does not provide location services.");return;}globalThis.navigator.geolocation.getCurrentPosition(p=>{setLocation({latitude:p.coords.latitude,longitude:p.coords.longitude});setMessage("Using your current location.");},()=>setMessage("Location permission was denied or unavailable. Enable it in browser settings."),{enableHighAccuracy:true,timeout:12000,maximumAge:15000});return;}try{const L=await import("expo-location"),permission=await L.requestForegroundPermissionsAsync();if(permission.status!=="granted"){setMessage("Location permission was denied. Enable it in device settings.");return;}const p=await L.getCurrentPositionAsync({accuracy:L.Accuracy.Balanced});setLocation({latitude:p.coords.latitude,longitude:p.coords.longitude});setMessage("Using your current location.");}catch{setMessage("Unable to get your current location.");}};
+ return <ScreenContainer className="px-5" edges={["top","left","right"]}><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{paddingBottom:32}}><View className="flex-row items-center justify-between pt-2"><View><Text className="text-3xl font-black text-foreground">Nearby</Text><Text className="mt-1 text-sm text-muted">Stops and buses near your current location.</Text></View><MaterialIcons name="my-location" size={24} color={colors.primary}/></View>
+ <Card className="mt-5"><View className="flex-row items-center gap-2"><MaterialIcons name="location-on" size={18} color={colors.primary}/><Text className="flex-1 text-sm font-bold text-foreground">{location?"Current location acquired":"Location permission is required"}</Text></View><Pressable onPress={()=>void locate()} style={{backgroundColor:colors.primary}} className="mt-3 rounded-xl py-3"><Text className="text-center font-black text-white">{location?"Refresh my location":"Use my location"}</Text></Pressable>{message?<Text className="mt-2 text-xs text-muted">{message}</Text>:null}</Card>
+ {location?<><View className="mt-6"><SectionTitle title="Nearby buses"/>{nearbyBuses.length? <View className="gap-3">{nearbyBuses.slice(0,7).map(({bus,distance})=><Pressable key={bus.id} onPress={()=>router.push("/bus/"+encodeURIComponent(bus.id))}><Card><View className="flex-row items-center"><MaterialIcons name="directions-bus" size={23} color={colors.primary}/><View className="ml-3 flex-1"><Text className="font-black text-foreground">{bus.id}</Text><Text className="mt-1 text-xs text-muted">{Math.round(distance*1000)} m away · {bus.currentStop} → {bus.nextStop}</Text></View><View className="items-end"><StatusPill label={bus.status==="DELAYED"?"DELAYED":"LIVE"} tone={bus.status==="DELAYED"?"warning":"success"}/><Text className="mt-1 text-xs font-bold text-foreground">{bus.eta} min</Text></View></View></Card></Pressable>)}</View>:<EmptyState icon="directions-bus" title="No live buses nearby" message="Only recently received driver GPS positions are shown. No demo buses or estimated locations are inserted."/>}</View>
+ <View className="mt-6"><SectionTitle title="Nearby stops"/>{nearbyStops.length?<View className="gap-3">{nearbyStops.map(({stop,distance})=><Pressable key={stop.id} onPress={()=>router.push("/stop/"+encodeURIComponent(stop.id))}><Card><View className="flex-row items-center"><MaterialIcons name="place" size={22} color={colors.primary}/><View className="ml-3 flex-1"><Text className="font-black text-foreground">{stop.name}</Text><Text className="mt-1 text-xs text-muted">{Math.round(distance*1000)} m · {stop.area}</Text></View><MaterialIcons name="chevron-right" size={20} color={colors.muted}/></View></Card></Pressable>)}</View>:<EmptyState title="No stops available" message="No stops with verified coordinates are configured yet."/ >}</View></>:<View className="mt-6"><EmptyState icon="location-off" title="Share location to continue" message="Nearby buses and stops will be calculated from your actual device location. We do not substitute a demo location."/></View>}
+ </ScrollView></ScreenContainer>;
 }
