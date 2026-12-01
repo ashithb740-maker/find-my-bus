@@ -190,6 +190,21 @@ app.post("/api/admin/drivers/:id/assign",async(req,res)=>{
   return res.json({ok:true,driver:driverPublic({...target,assignedBusId:busId})});
  }catch(e){console.error("[driver assign]",e);return res.status(503).json({error:"Unable to update bus assignment."});}
 });
+app.post("/api/admin/buses/:busId/assign",async(req,res)=>{
+ if(!adminOK(req))return res.status(401).json({error:"Admin authentication required."});
+ const busId=String(req.params.busId||"").trim().toUpperCase(),driverId=String(req.body?.driverId||"").trim();
+ if(!busId||!driverId)return res.status(400).json({error:"Choose both a bus and an approved driver."});
+ try{
+  const db=await getDb(),drivers=db.collection("drivers"),id=new ObjectId(driverId);
+  const state=await db.collection("transport_state").findOne({_id:"main"});
+  if(!(state?.buses||[]).some((b:any)=>String(b.id).toUpperCase()===busId))return res.status(404).json({error:"Bus not found in fleet."});
+  const target=await drivers.findOne({_id:id,status:"approved"});
+  if(!target)return res.status(404).json({error:"Approved driver not found."});
+  await drivers.updateMany({assignedBusId:busId,status:"approved",_id:{$ne:id}},{$set:{assignedBusId:null,assignmentUpdatedAt:new Date()}});
+  await drivers.updateOne({_id:id},{$set:{assignedBusId:busId,assignmentUpdatedAt:new Date()}});
+  return res.json({ok:true,driver:driverPublic({...target,assignedBusId:busId})});
+ }catch(e){console.error("[bus assign]",e);return res.status(503).json({error:"Unable to change bus assignment."});}
+});
 app.post("/api/admin/drivers/:id/reject",async(req,res)=>{if(!adminOK(req))return res.status(401).json({error:"Admin authentication required."});try{const db=await getDb(),id=new ObjectId(req.params.id);const result=await db.collection("drivers").updateOne({_id:id,status:"pending"},{$set:{status:"rejected"}});if(!result.matchedCount)return res.status(404).json({error:"Pending request not found."});await db.collection("driver_sessions").deleteMany({driverId:id});return res.json({ok:true});}catch(e){console.error(e);return res.status(503).json({error:"Unable to reject driver."});}});
 app.delete("/api/admin/drivers/:id",async(req,res)=>{if(!adminOK(req))return res.status(401).json({error:"Admin authentication required."});try{const db=await getDb(),id=new ObjectId(req.params.id);const result=await db.collection("drivers").updateOne({_id:id},{$set:{status:"removed",assignedBusId:null,removedAt:new Date()}});if(!result.matchedCount)return res.status(404).json({error:"Driver not found."});await db.collection("driver_sessions").deleteMany({driverId:id});return res.json({ok:true});}catch(e){console.error(e);return res.status(503).json({error:"Unable to remove driver."});}});
 
