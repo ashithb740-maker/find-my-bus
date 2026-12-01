@@ -159,7 +159,7 @@ app.post("/api/drivers/login",async(req,res)=>{
  const phone=String(req.body?.phone||"").replace(/\\D/g,""),password=String(req.body?.password||"");
  try{const db=await getDb(),d=await db.collection("drivers").findOne({phone});if(!d||!secureEqual(passwordHash(password,d.passwordSalt),d.passwordHash))return res.status(401).json({error:"Incorrect mobile number or password."});
  if(["removed","rejected"].includes(d.status))return res.status(403).json({error:"This driver account is no longer active. Contact the Admin."});
- const token=randomBytes(32).toString("base64url");await db.collection("driver_sessions").insertOne({tokenHash:tokenHash(token),driverId:d._id,createdAt:new Date(),expiresAt:new Date(Date.now()+365*86400000)});
+ const token=randomBytes(32).toString("base64url");await db.collection("driver_sessions").insertOne({tokenHash:tokenHash(token),driverId:d._id,createdAt:new Date(),expiresAt:new Date("9999-12-31T23:59:59.999Z")});
  return res.json({token,driver:driverPublic(d)});
  }catch(e){console.error("[driver login]",e);return res.status(503).json({error:"Driver login service unavailable."});}
 });
