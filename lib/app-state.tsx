@@ -17,7 +17,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
  useEffect(()=>{if(!hydrated||!remoteReady||lastRemoteSignature.current===transportSignature)return;let active=true;const save=async()=>{const pin=await getAdminPin();if(!active)return;if(!pin){lastRemoteSignature.current=transportSignature;return;}lastRemoteSignature.current=transportSignature;try{const response=await fetch(`${API_BASE_URL}/api/transport`,{method:"PUT",headers:{"Content-Type":"application/json","X-Admin-Pin":pin},body:JSON.stringify({routes,trips,buses:transportSeeds})});if(!response.ok)lastRemoteSignature.current="";}catch{lastRemoteSignature.current="";}};void save();return()=>{active=false;};},[hydrated,remoteReady,transportSignature,routes,trips,transportSeeds]);
  const busIdsKey=useMemo(()=>buses.map(b=>b.id).sort().join("|"),[buses]);
  useEffect(()=>{if(!busIdsKey)return;let active=true;const refresh=async()=>{await Promise.all(busIdsKey.split("|").map(async id=>{try{const response=await fetch(`${API_BASE_URL}/api/gps?busId=${encodeURIComponent(id)}`,{cache:"no-store"});if(!response.ok)return;const gps=await response.json();if(active&&Number.isFinite(gps.latitude)&&Number.isFinite(gps.longitude))updateBusTelemetry(id,{latitude:gps.latitude,longitude:gps.longitude,speed:Number(gps.speed)||0,heading:Number(gps.heading)||0,updatedAt:Number(gps.updatedAt)||Date.now(),offRoute:!!gps.offRoute,nearestStop:gps.nearestStop??null});}catch{}}));};void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>{active=false;clearInterval(timer);};},[busIdsKey,updateBusTelemetry]);
- const updateBusTelemetry=useCallback((id:string,p:{latitude:number;longitude:number;speed:number;heading:number})=>setBuses(current=>current.map(bus=>{
+ const updateBusTelemetry=useCallback((id:string,p:{latitude:number;longitude:number;speed:number;heading:number;updatedAt?:number;offRoute?:boolean;nearestStop?:LiveBus["nearestStop"]})=>setBuses(current=>current.map(bus=>{
   if(bus.id!==id)return bus;
   const route=routes.find(item=>item.id===bus.routeId);
   // Keep one canonical stop order (Lalbagh -> Padil). Direction is inferred from GPS progress.
@@ -66,7 +66,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const nextStop=travelStops[Math.min(segment+1,travelStops.length-1)]?.name??currentStop;
   const remainingStops=Math.max(0,travelStops.length-1-Math.floor(scaled));
   const eta=Math.max(1,Math.round(remainingStops*4+Math.max(0,1-(scaled%1))*3));
-  return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??Date.now(),gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,lastUpdated:Date.now()};
+  return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??Date.now(),gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta};
 })),[routes]);
  const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
