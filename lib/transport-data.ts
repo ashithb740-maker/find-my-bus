@@ -7,7 +7,7 @@ export type Route = {
 };
 export type Trip = {
   id: string; routeId: string; busId: string; direction: "FORWARD" | "REVERSE";
-  fromStop: string; toStop: string; departureTime: string; arrivalTime: string; breakMinutes?: number;
+  fromStop: string; toStop: string; departureTime: string; arrivalTime: string; breakMinutes?: number; stopTimes?: { stopName: string; time: string }[];
 };
 export type BusSeed = {
   id: string; routeId: string; vehicle: string; routeName?: string; stopNames?: string[];
