@@ -1,6 +1,6 @@
 import { MaterialIcons } from "@expo/vector-icons";
 import { router, useLocalSearchParams } from "expo-router";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { ScreenContainer } from "@/components/screen-container";
 import { Card, PrimaryButton, ScreenHeader, StatusPill } from "@/components/transport-ui";
@@ -37,38 +37,38 @@ function normalize(value: string) {
   return value.trim().toLowerCase().replace(/[.]/g, "").replace("subramanya", "subrahmanya").replace("uppinangadi", "uppinangady");
 }
 
+function getISTDayStart(now: number) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata", year: "numeric", month: "2-digit", day: "2-digit",
+  }).formatToParts(new Date(now));
+  const part = (type: string) => Number(parts.find(item => item.type === type)?.value ?? 0);
+  return Date.UTC(part("year"), part("month") - 1, part("day")) - 330 * 60_000;
+}
+
 function getPassengerTimes(route: { stopNames: string[] }, trip: { direction: "FORWARD" | "REVERSE"; fromStop: string; toStop: string; departureTime: string; arrivalTime: string }, from: string, to: string, now: number) {
   const tripStart = parseClock(trip.departureTime);
   const tripEnd = parseClock(trip.arrivalTime);
   if (tripStart === null || tripEnd === null) return null;
-
   const names = trip.direction === "REVERSE" ? [...route.stopNames].reverse() : route.stopNames;
   const find = (name: string) => names.findIndex(stop => normalize(stop) === normalize(name));
-  const tripFrom = find(trip.fromStop);
-  const tripTo = find(trip.toStop);
-  const passengerFrom = find(from);
-  const passengerTo = find(to);
+  const tripFrom = find(trip.fromStop), tripTo = find(trip.toStop);
+  const passengerFrom = find(from), passengerTo = find(to);
   const fullDuration = (tripEnd - tripStart + 1440) % 1440;
-
-  let segmentStart = tripStart;
-  let segmentDuration = fullDuration;
+  let startFraction = 0, endFraction = 1;
   if (tripFrom >= 0 && tripTo >= 0 && passengerFrom >= 0 && passengerTo >= 0 && tripTo !== tripFrom) {
     const span = tripTo - tripFrom;
-    const startFraction = Math.max(0, Math.min(1, (passengerFrom - tripFrom) / span));
-    const endFraction = Math.max(0, Math.min(1, (passengerTo - tripFrom) / span));
-    segmentStart = tripStart + fullDuration * startFraction;
-    segmentDuration = Math.max(0, fullDuration * (endFraction - startFraction));
+    startFraction = Math.max(0, Math.min(1, (passengerFrom - tripFrom) / span));
+    endFraction = Math.max(0, Math.min(1, (passengerTo - tripFrom) / span));
+    if (endFraction < startFraction) return null;
   }
-
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
-  let departureAt = today.getTime() + segmentStart * 60_000;
+  const istMidnight = getISTDayStart(now);
+  let departureAt = istMidnight + (tripStart + fullDuration * startFraction) * 60_000;
   if (departureAt < now - 60_000) departureAt += 24 * 60 * 60_000;
-  return { departureAt, arrivalAt: departureAt + segmentDuration * 60_000 };
+  return { departureAt, arrivalAt: departureAt + fullDuration * (endFraction - startFraction) * 60_000 };
 }
 
 function formatTime(timestamp: number) {
-  return new Date(timestamp).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+  return new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", hour: "numeric", minute: "2-digit", hour12: true }).format(new Date(timestamp));
 }
 
 export default function PlanScreen() {
@@ -79,17 +79,23 @@ export default function PlanScreen() {
   const [to, setTo] = useState(String(params.to ?? ""));
   const [searched, setSearched] = useState(!!(params.from && params.to));
   const [timeWindow, setTimeWindow] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   const routeMatches = useMemo(() => searched ? planJourney(routes, trips, from, to) : [], [routes, trips, from, to, searched]);
   const results = useMemo(() => {
     if (timeWindow === null) return [];
-    const now = Date.now();
+    const now = nowMs;
     return routeMatches.map(match => {
       const times = getPassengerTimes(match.route, match.trip, from, to, now);
       return times ? { ...match, ...times } : null;
     }).filter((item): item is NonNullable<typeof item> => !!item && item.departureAt >= now && item.departureAt <= now + timeWindow * 60_000)
       .sort((a, b) => a.departureAt - b.departureAt);
-  }, [routeMatches, from, to, timeWindow]);
+  }, [routeMatches, from, to, timeWindow, nowMs]);
 
   const submitSearch = () => {
     setTimeWindow(null);
@@ -110,7 +116,7 @@ export default function PlanScreen() {
         {searched && (
           <View className="mt-6">
             <Text className="text-lg font-black text-foreground">When do you want to travel?</Text>
-            <Text className="mt-1 text-xs leading-5 text-muted">Choose a time window. We'll show only scheduled buses that reach your selected boarding stop within that time.</Text>
+            <Text className="mt-1 text-xs leading-5 text-muted">All timetable and arrival times use India Standard Time (IST). Availability refreshes automatically as time moves forward.</Text>
             <View className="mt-3 flex-row flex-wrap gap-2">
               {TIME_WINDOWS.map(option => {
                 const selected = timeWindow === option.minutes;
@@ -131,7 +137,7 @@ export default function PlanScreen() {
             <View className="mt-7 flex-row items-center justify-between">
               <View>
                 <Text className="text-xl font-black text-foreground">Available buses</Text>
-                <Text className="text-xs text-muted">{from} → {to} · next {timeWindow === 30 ? "30 minutes" : `${timeWindow / 60} hour${timeWindow === 60 ? "" : "s"}`}</Text>
+                <Text className="text-xs text-muted">{from} → {to} · next {timeWindow === 30 ? "30 minutes" : `${timeWindow / 60} hour${timeWindow === 60 ? "" : "s"}`} · IST</Text>
               </View>
               <StatusPill label={`${results.length} found`} tone={results.length ? "success" : "warning"} />
             </View>
