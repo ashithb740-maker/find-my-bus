@@ -45,7 +45,7 @@ function getISTDayStart(now: number) {
   return Date.UTC(part("year"), part("month") - 1, part("day")) - 330 * 60_000;
 }
 
-function getPassengerTimes(route: { stopNames: string[] }, trip: { direction: "FORWARD" | "REVERSE"; fromStop: string; toStop: string; departureTime: string; arrivalTime: string }, from: string, to: string, now: number) {
+function getPassengerTimes(route: { stopNames: string[] }, trip: { direction: "FORWARD" | "REVERSE"; fromStop: string; toStop: string; departureTime: string; arrivalTime: string; stopTimes?: { stopName: string; time: string }[] }, from: string, to: string, now: number) {
   const tripStart = parseClock(trip.departureTime);
   const tripEnd = parseClock(trip.arrivalTime);
   if (tripStart === null || tripEnd === null) return null;
@@ -54,6 +54,17 @@ function getPassengerTimes(route: { stopNames: string[] }, trip: { direction: "F
   const tripFrom = find(trip.fromStop), tripTo = find(trip.toStop);
   const passengerFrom = find(from), passengerTo = find(to);
   const fullDuration = (tripEnd - tripStart + 1440) % 1440;
+  const exactTime = (name: string) => trip.stopTimes?.find(item => normalize(item.stopName) === normalize(name))?.time;
+  const exactFrom = exactTime(from), exactTo = exactTime(to);
+  if (exactFrom && exactTo) {
+    const fromMinutes = parseClock(exactFrom), toMinutes = parseClock(exactTo);
+    if (fromMinutes !== null && toMinutes !== null) {
+      const istMidnight = getISTDayStart(now);
+      let departureAt = istMidnight + fromMinutes * 60_000;
+      if (departureAt < now - 60_000) departureAt += 24 * 60 * 60_000;
+      return { departureAt, arrivalAt: departureAt + ((toMinutes - fromMinutes + 1440) % 1440) * 60_000 };
+    }
+  }
   let startFraction = 0, endFraction = 1;
   if (tripFrom >= 0 && tripTo >= 0 && passengerFrom >= 0 && passengerTo >= 0 && tripTo !== tripFrom) {
     const span = tripTo - tripFrom;
