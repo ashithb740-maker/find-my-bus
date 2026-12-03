@@ -20,10 +20,13 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
  const updateBusTelemetry=useCallback((id:string,p:{latitude:number;longitude:number;speed:number;heading:number;updatedAt?:number;offRoute?:boolean;nearestStop?:LiveBus["nearestStop"]})=>setBuses(current=>current.map(bus=>{
   if(bus.id!==id)return bus;
   const route=routes.find(item=>item.id===bus.routeId);
-  // Keep one canonical stop order (Lalbagh -> Padil). Direction is inferred from GPS progress.
-  let stops=route?.routeStops?.length
-    ? route.routeStops.map(stop=>({name:stop.name,latitude:Number(stop.latitude),longitude:Number(stop.longitude)})).filter(stop=>Number.isFinite(stop.latitude)&&Number.isFinite(stop.longitude))
-    : [];
+  // 61K always uses one canonical stop sequence. GPS progress is measured in this order.
+  const canonical61K=[["Lalbagh","lalbagh"],["Kadri Park","kadri"],["KPT","kpt"],["Nanthoor","nanthoor"],["Mallikatte","mallikatte"],["Bendoor","bendoorwell"],["Kankanady","kankanady"],["Pumpwell","pumpwell"],["Padil","padil"]] as const;
+  let stops=route?.id==="61K"
+    ? canonical61K.map(([name,id])=>{const s=STOPS.find(item=>item.id===id)!;return{name,latitude:s.latitude,longitude:s.longitude};})
+    : route?.routeStops?.length
+      ? route.routeStops.map(stop=>({name:stop.name,latitude:Number(stop.latitude),longitude:Number(stop.longitude)})).filter(stop=>Number.isFinite(stop.latitude)&&Number.isFinite(stop.longitude))
+      : [];
   if(!stops.length){
     const names=route?.stopNames?.length?route.stopNames:(bus.stopNames??[]);
     const aliases:Record<string,string>={"lalbagh (ksrtc bus stand)":"lalbagh","kadri park":"kadri","nanthoor":"nanthoor","kpt":"kpt","mallikatte":"mallikatte","bendoor":"bendoorwell","kankanady":"kankanady","pumpwell":"pumpwell","padil":"padil"};
@@ -39,24 +42,36 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     }
     rawProgress=Math.max(0,Math.min(1,(bestIndex+bestLocal)/(stops.length-1)));
   }
-  let direction: "FORWARD"|"REVERSE"=bus.direction??"FORWARD";
+  let direction:"FORWARD"|"REVERSE"=bus.direction??"FORWARD";
   let directionCandidate=bus.directionCandidate,directionVotes=bus.directionVotes??0;
   const distanceMetres=Math.sqrt(bestDistance);
-  if(bus.gpsProgress===undefined&&stops.length>=2&&p.speed>=8&&distanceMetres<250){
-    const a=stops[bestIndex],b=stops[bestIndex+1],bearing=(Math.atan2((b.longitude-a.longitude)*Math.cos(p.latitude*Math.PI/180),b.latitude-a.latitude)*180/Math.PI+360)%360;
+  if(stops.length>=2&&p.speed>=5&&distanceMetres<300){
+    const a=stops[bestIndex],b=stops[bestIndex+1];
+    const bearing=(Math.atan2((b.longitude-a.longitude)*Math.cos(p.latitude*Math.PI/180),b.latitude-a.latitude)*180/Math.PI+360)%360;
     const angleDiff=(x:number,y:number)=>Math.abs(((x-y+540)%360)-180);
     const forwardDiff=angleDiff(p.heading,bearing),reverseDiff=angleDiff(p.heading,(bearing+180)%360);
-    if(reverseDiff+35<forwardDiff)direction="REVERSE";
-  }else if(bus.gpsProgress!==undefined&&p.speed>=3&&distanceMetres<250){
+    // Use the live GPS heading immediately when it clearly favours one travel direction.
+    if(forwardDiff+25<reverseDiff){direction="FORWARD";directionCandidate=undefined;directionVotes=0;}
+    else if(reverseDiff+25<forwardDiff){direction="REVERSE";directionCandidate=undefined;directionVotes=0;}
+    else if(bus.gpsProgress!==undefined){
+      const delta=rawProgress-bus.gpsProgress;
+      if(Math.abs(delta)>=0.001){
+        const observed:"FORWARD"|"REVERSE"=delta>0?"FORWARD":"REVERSE";
+        if(observed===direction){directionCandidate=undefined;directionVotes=0;}
+        else if(directionCandidate===observed)directionVotes+=1;
+        else{directionCandidate=observed;directionVotes=1;}
+        if(directionVotes>=2){direction=observed;directionCandidate=undefined;directionVotes=0;}
+      }
+    }
+  }else if(bus.gpsProgress!==undefined&&stops.length>=2){
     const delta=rawProgress-bus.gpsProgress;
-    if(Math.abs(delta)>=0.004){
-      const observed: "FORWARD"|"REVERSE"=delta>0?"FORWARD":"REVERSE";
+    if(Math.abs(delta)>=0.001){
+      const observed:"FORWARD"|"REVERSE"=delta>0?"FORWARD":"REVERSE";
       if(observed===direction){directionCandidate=undefined;directionVotes=0;}
-      else if(directionCandidate===observed){directionVotes+=1;}
+      else if(directionCandidate===observed)directionVotes+=1;
       else{directionCandidate=observed;directionVotes=1;}
-      // Require three consecutive meaningful GPS movements before reversing the passenger chart.
-      if(directionVotes>=3){direction=observed;directionCandidate=undefined;directionVotes=0;}
-    }else if(Math.abs(delta)<0.0015){directionCandidate=undefined;directionVotes=0;}
+      if(directionVotes>=2){direction=observed;directionCandidate=undefined;directionVotes=0;}
+    }
   }
   const travelStops=direction==="REVERSE"?[...stops].reverse():stops;
   const travelProgress=direction==="REVERSE"?1-rawProgress:rawProgress;
