@@ -119,7 +119,23 @@ export default function PlanScreen() {
         <ScreenHeader title="Find buses" subtitle="Choose your stops and when you want to travel" />
         <Card>
           <Input value={from} set={setFrom} placeholder="From stop" />
-          <View className="ml-2 h-4 border-l border-dashed border-border" />
+          <View className="h-9 flex-row items-center justify-center">
+            <View className="h-full w-px border-l border-dashed border-border" />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Swap starting point and destination"
+              onPress={() => {
+                setFrom(to);
+                setTo(from);
+                setTimeWindow(null);
+                setSearched(false);
+              }}
+              style={{ backgroundColor: c.surface, borderColor: c.border }}
+              className="absolute right-2 h-9 w-9 items-center justify-center rounded-full border"
+            >
+              <MaterialIcons name="swap-vert" size={22} color={c.primary} />
+            </Pressable>
+          </View>
           <Input value={to} set={setTo} placeholder="To stop" />
           <PrimaryButton title="Find buses" icon="search" onPress={submitSearch} style={{ marginTop: 14 }} />
         </Card>
