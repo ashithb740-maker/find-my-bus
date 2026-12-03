@@ -89,7 +89,7 @@ export default function PlanScreen() {
   const [from, setFrom] = useState(String(params.from ?? ""));
   const [to, setTo] = useState(String(params.to ?? ""));
   const [searched, setSearched] = useState(!!(params.from && params.to));
-  const [timeWindow, setTimeWindow] = useState<number | null>(null);
+  const [timeWindow, setTimeWindow] = useState<number | "ALL" | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -104,7 +104,7 @@ export default function PlanScreen() {
     return routeMatches.map(match => {
       const times = getPassengerTimes(match.route, match.trip, from, to, now);
       return times ? { ...match, ...times } : null;
-    }).filter((item): item is NonNullable<typeof item> => !!item && item.departureAt >= now && item.departureAt <= now + timeWindow * 60_000)
+    }).filter((item): item is NonNullable<typeof item> => !!item && item.departureAt >= now && (timeWindow === "ALL" || item.departureAt <= now + timeWindow * 60_000))
       .sort((a, b) => a.departureAt - b.departureAt);
   }, [routeMatches, from, to, timeWindow, nowMs]);
 
@@ -139,6 +139,7 @@ export default function PlanScreen() {
                   </Pressable>
                 );
               })}
+              <Pressable key="show-all-buses" onPress={() => setTimeWindow("ALL")}\n                style={{ backgroundColor: timeWindow === "ALL" ? c.primary : c.surface, borderColor: timeWindow === "ALL" ? c.primary : c.border }}\n                className="rounded-full border px-3 py-2.5">\n                <Text style={{ color: timeWindow === "ALL" ? "#FFFFFF" : c.foreground }} className="text-xs font-extrabold">Show all buses</Text>\n              </Pressable>
             </View>
           </View>
         )}
@@ -148,7 +149,7 @@ export default function PlanScreen() {
             <View className="mt-7 flex-row items-center justify-between">
               <View>
                 <Text className="text-xl font-black text-foreground">Available buses</Text>
-                <Text className="text-xs text-muted">{from} → {to} · next {timeWindow === 30 ? "30 minutes" : `${timeWindow / 60} hour${timeWindow === 60 ? "" : "s"}`} · IST</Text>
+                <Text className="text-xs text-muted">{from} → {to} · {timeWindow === "ALL" ? "all upcoming scheduled trips" : `next ${timeWindow === 30 ? "30 minutes" : `${timeWindow / 60} hour${timeWindow === 60 ? "" : "s"}`}`} · IST</Text>
               </View>
               <StatusPill label={`${results.length} found`} tone={results.length ? "success" : "warning"} />
             </View>
@@ -191,7 +192,7 @@ export default function PlanScreen() {
               {results.length === 0 && (
                 <Card>
                   <Text className="text-center font-black text-foreground">No scheduled bus in this time window</Text>
-                  <Text className="mt-2 text-center text-sm leading-5 text-muted">Try a longer time window, or check whether the Admin has published a trip covering both selected stops in this direction.</Text>
+                  <Text className="mt-2 text-center text-sm leading-5 text-muted">No upcoming trip matches these stops. Try Show all buses to see every upcoming scheduled service, or check the Admin timetable.</Text>
                 </Card>
               )}
             </View>
