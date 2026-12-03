@@ -24,7 +24,7 @@ export default function TrackScreen() {
   }), [liveBuses, filter, query]);
   const selectedBus = buses.find((bus) => bus.id === selected);
   const selectedRoute = selectedBus ? routes.find(r => r.id === selectedBus.routeId) : undefined;
-  const canonical61K = ["Lalbagh","Kadri Park","KPT","Nanthoor","Mallikatte","Bendoor","Kankanady","Pumpwell","Padil"];\n  const selectedNames = selectedRoute?.id === "61K" ? (selected?.toLowerCase().includes("ka-19-f-1999") && buses.find(b=>b.id===selected)?.direction === "REVERSE" ? [...canonical61K].reverse() : canonical61K) : selectedRoute?.routeStops?.length ? selectedRoute.routeStops.map(s=>s.name) : selectedRoute?.stopNames ?? [];
+  const canonical61K = ["Lalbagh","Kadri Park","KPT","Nanthoor","Mallikatte","Bendoor","Kankanady","Pumpwell","Padil"];\n  const selectedNames = selectedRoute?.id === "61K" ? (selectedBus?.direction === "REVERSE" ? [...canonical61K].reverse() : canonical61K) : selectedRoute?.routeStops?.length ? selectedRoute.routeStops.map(s=>s.name) : selectedRoute?.stopNames ?? [];
   const selectedStops = selectedNames.map((name,index)=>({id:`${selectedRoute?.id}-${index}`,name}));
   const stopBoards = STOPS.slice(0, 4).map((stop) => ({ stop, arrivals: liveBuses.filter((bus) => bus.currentStop === stop.name || bus.nextStop === stop.name).slice(0, 2) })).filter((item) => item.arrivals.length > 0);
   useEffect(() => { if ((!selected || !liveBuses.some(b=>b.id===selected)) && liveBuses[0]) setSelected(liveBuses[0].id); }, [liveBuses, selected]);
