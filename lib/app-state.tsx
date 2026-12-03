@@ -23,7 +23,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   // 61K always uses one canonical stop sequence. GPS progress is measured in this order.
   const canonical61K=[["Lalbagh","lalbagh"],["Kadri Park","kadri"],["KPT","kpt"],["Nanthoor","nanthoor"],["Mallikatte","mallikatte"],["Bendoor","bendoorwell"],["Kankanady","kankanady"],["Pumpwell","pumpwell"],["Padil","padil"]] as const;
   let stops=route?.id==="61K"
-    ? canonical61K.map(([name,id])=>{const s=STOPS.find(item=>item.id===id)!;return{name,latitude:s.latitude,longitude:s.longitude};})
+    ? canonical61K.map(([name,id])=>{const aliases:Record<string,string[]>={lalbagh:["lalbagh","lalbagh (ksrtc bus stand)"],kadri:["kadri","kadri park"],kpt:["kpt"],nanthoor:["nanthoor","nantoor"],mallikatte:["mallikatte"],bendoorwell:["bendoor","bendoorwell"],kankanady:["kankanady"],pumpwell:["pumpwell"],padil:["padil","padil junction"]};const saved=(route.routeStops??[]).find(s=>aliases[id].includes(s.name.trim().toLowerCase()));const fallback=STOPS.find(item=>item.id===id)!;return{name,latitude:Number(saved?.latitude??fallback.latitude),longitude:Number(saved?.longitude??fallback.longitude)};})
     : route?.routeStops?.length
       ? route.routeStops.map(stop=>({name:stop.name,latitude:Number(stop.latitude),longitude:Number(stop.longitude)})).filter(stop=>Number.isFinite(stop.latitude)&&Number.isFinite(stop.longitude))
       : [];
