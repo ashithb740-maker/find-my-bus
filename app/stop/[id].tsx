@@ -11,7 +11,7 @@ import{getStop,slug}from"@/lib/transport-data";
 export default function StopDetailScreen(){
  const p=useLocalSearchParams<{id:string}>(),id=String(p.id||""),c=useColors(),{buses,routes,trips,savedStops,toggleSaved,addAlert}=useAppState();const[alertMessage,setAlertMessage]=useState("");
  const stop=useMemo(()=>{const fixed=getStop(id);if(fixed)return fixed;for(const route of routes){const found=(route.routeStops||[]).find(s=>slug(s.name)===id);if(found)return{id:slug(found.name),name:found.name,area:route.label,latitude:found.latitude,longitude:found.longitude,facilities:[]};}return undefined;},[id,routes]);
- const arrivals=buses.filter(b=>b.gpsLive&&!b.gpsOffRoute&&Date.now()-b.lastUpdated<45000&&(b.nextStop.toLowerCase()===stop?.name.toLowerCase()||b.currentStop.toLowerCase()===stop?.name.toLowerCase()));
+ const arrivals=buses.filter(b=>b.gpsLive&&!b.gpsOffRoute&&Date.now()-b.lastUpdated<45000&&(b.nextStop.toLowerCase().replace(/padil junction/g,"padil")===stop?.name.toLowerCase().replace(/padil junction/g,"padil")||b.currentStop.toLowerCase().replace(/padil junction/g,"padil")===stop?.name.toLowerCase().replace(/padil junction/g,"padil")));
  const served=routes.filter(r=>r.stopNames.some(n=>n.toLowerCase()===stop?.name.toLowerCase())||(r.routeStops||[]).some(s=>s.name.toLowerCase()===stop?.name.toLowerCase()));
  if(!stop)return <ScreenContainer className="px-5"><ScreenHeader title="Bus stop not found"/><EmptyState title="This stop is not configured" message="Search again or ask Admin to add this stop to a published route."/></ScreenContainer>;
  const saved=savedStops.includes(stop.id);const alertBusId=arrivals[0]?.id??trips.find(t=>served.some(r=>r.id===t.routeId))?.busId;
