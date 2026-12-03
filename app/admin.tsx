@@ -19,9 +19,9 @@ const timetable61K = {
 function clockToMinutes(value:string){const m=value.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);if(!m)return 0;let h=Number(m[1])%12;if(m[3].toUpperCase()==="PM")h+=12;return h*60+Number(m[2]);}
 function minutesToClock(value:number){const n=Math.round(value),h=Math.floor(n/60)%24;return `${h%12||12}:${String(n%60).padStart(2,"0")} ${h>=12?"PM":"AM"}`;}
 function build61KStopTimes(routeStopNames:string[],direction:"FORWARD"|"REVERSE",anchors:{name:string;time:string}[]){
+ const normalize=(value:string)=>{const n=value.trim().toLowerCase().replace(/[^a-z]/g,"");return n==="nantoor"?"nanthoor":n==="padiljunction"?"padil":n==="ksrtcstand"?"ksrtc":n;};
  const source=direction==="FORWARD"?routeStopNames:[...routeStopNames].reverse();
  const ordered=source.filter((name,index)=>index===0||normalize(name)!==normalize(source[index-1]));
- const normalize=(value:string)=>{const n=value.trim().toLowerCase().replace(/[^a-z]/g,"");return n==="nantoor"?"nanthoor":n==="padiljunction"?"padil":n==="ksrtcstand"?"ksrtc":n;};
  const positions=anchors.map(anchor=>ordered.findIndex(name=>normalize(name)===normalize(anchor.name)||normalize(name).includes(normalize(anchor.name))||normalize(anchor.name).includes(normalize(name))));
  if(positions.some(index=>index<0))return [];
  if(positions.some((index,i)=>i>0&&index<=positions[i-1]))return [];
