@@ -139,7 +139,16 @@ export default function PlanScreen() {
                   </Pressable>
                 );
               })}
-              <Pressable key="show-all-buses" onPress={() => setTimeWindow("ALL")}\n                style={{ backgroundColor: timeWindow === "ALL" ? c.primary : c.surface, borderColor: timeWindow === "ALL" ? c.primary : c.border }}\n                className="rounded-full border px-3 py-2.5">\n                <Text style={{ color: timeWindow === "ALL" ? "#FFFFFF" : c.foreground }} className="text-xs font-extrabold">Show all buses</Text>\n              </Pressable>
+              <Pressable
+                key="show-all-buses"
+                onPress={() => setTimeWindow("ALL")}
+                style={{ backgroundColor: timeWindow === "ALL" ? c.primary : c.surface, borderColor: timeWindow === "ALL" ? c.primary : c.border }}
+                className="rounded-full border px-3 py-2.5"
+              >
+                <Text style={{ color: timeWindow === "ALL" ? "#FFFFFF" : c.foreground }} className="text-xs font-extrabold">
+                  Show all buses
+                </Text>
+              </Pressable>
             </View>
           </View>
         )}
