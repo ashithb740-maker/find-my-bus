@@ -43,6 +43,7 @@ app.get("/api/transport", async (_req, res) => {
 });
 
 app.put("/api/transport", async (req, res) => {
+  if (!adminOK(req)) return res.status(401).json({ error: "Admin authentication required to change transport data." });
   const body = req.body;
   if (!body || !Array.isArray(body.routes) || !Array.isArray(body.trips) || !Array.isArray(body.buses)) {
     return res.status(400).json({ error: "Expected routes, trips and buses arrays" });
@@ -61,13 +62,20 @@ app.put("/api/transport", async (req, res) => {
   }
 });
 
-app.get("/api/gps", async (req, res) => {
+type RoutePoint = { latitude:number; longitude:number };
+function distanceToRouteMetres(point:RoutePoint,path:RoutePoint[]){
+ if(path.length<2)return Infinity;const latScale=111320,lonScale=111320*Math.cos(point.latitude*Math.PI/180);let best=Infinity;
+ for(let i=0;i<path.length-1;i++){const a=path[i],b=path[i+1],ax=(a.longitude-point.longitude)*lonScale,ay=(a.latitude-point.latitude)*latScale,bx=(b.longitude-point.longitude)*lonScale,by=(b.latitude-point.latitude)*latScale,dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));best=Math.min(best,Math.hypot(ax+t*dx,ay+t*dy));}return best;
+}
+function nearestRouteStop(point:RoutePoint,stops:any[]){let best:any=null,bestDistance=Infinity;for(const stop of Array.isArray(stops)?stops:[]){const latitude=Number(stop.latitude),longitude=Number(stop.longitude);if(!Number.isFinite(latitude)||!Number.isFinite(longitude))continue;const distance=Math.hypot((latitude-point.latitude)*111320,(longitude-point.longitude)*111320*Math.cos(point.latitude*Math.PI/180));if(distance<bestDistance){bestDistance=distance;best=stop;}}return best?{name:String(best.name||"Nearest stop"),distanceMetres:Math.round(bestDistance),latitude:Number(best.latitude),longitude:Number(best.longitude)}:null;}
+\napp.get("/api/gps", async (req, res) => {
   const busId = String(req.query.busId || "").trim().toUpperCase();
   if (!busId) return res.status(400).json({ error: "busId is required" });
   try {
-    const location = await (await getDb()).collection("live_gps").findOne({ busId }, { projection: { _id: 0 } });
+    const location: any = await (await getDb()).collection("live_gps").findOne({ busId }, { projection: { _id: 0 } });
     if (!location) return res.status(404).json({ error: "No GPS update for this bus yet" });
-    res.json(location);
+    // Passenger responses expose only the last accepted on-route point, never off-route GPS.
+    res.json({ ...location, latitude: location.lastOnRouteLatitude ?? location.latitude, longitude: location.lastOnRouteLongitude ?? location.longitude, nearestStop: location.nearestStop ?? null, offRoute: Boolean(location.offRoute) });
   } catch (error) {
     console.error("[gps GET]", error instanceof Error ? error.message : "Unknown error");
     res.status(503).json({ error: "GPS service unavailable. Check MongoDB environment configuration." });
@@ -93,8 +101,28 @@ app.post("/api/gps", async (req, res) => {
   };
   try {
     if (!(await requireApprovedDriver(req, res, busId))) return;
-    await (await getDb()).collection("live_gps").updateOne({ busId }, { $set: update }, { upsert: true });
-    res.json({ ok: true, location: update });
+    const db = await getDb();
+    const state: any = await db.collection("transport_state").findOne({ _id: "main" });
+    const bus = (state?.buses || []).find((item: any) => String(item.id).toUpperCase() === busId);
+    const route = (state?.routes || []).find((item: any) => item.id === bus?.routeId);
+    const routePath: RoutePoint[] = Array.isArray(route?.routePath) ? route.routePath : [];
+    const routeStops: RoutePoint[] = Array.isArray(route?.routeStops) ? route.routeStops : [];
+    const allowedPath = routePath.length >= 2 ? routePath : routeStops;
+    const gps = db.collection("live_gps");
+    const previous: any = await gps.findOne({ busId }, { projection: { _id: 0 } });
+    if (allowedPath.length >= 2 && distanceToRouteMetres({ latitude, longitude }, allowedPath) > 180) {
+      const lastPoint: RoutePoint = previous?.lastOnRouteLatitude != null && previous?.lastOnRouteLongitude != null
+        ? { latitude: previous.lastOnRouteLatitude, longitude: previous.lastOnRouteLongitude }
+        : previous && !previous.offRoute && Number.isFinite(previous.latitude) && Number.isFinite(previous.longitude)
+          ? { latitude: previous.latitude, longitude: previous.longitude }
+          : { latitude: allowedPath[0].latitude, longitude: allowedPath[0].longitude };
+      const privacyUpdate = { offRoute: true, nearestStop: nearestRouteStop(lastPoint, routeStops), offRouteSince: previous?.offRouteSince || Date.now(), updatedAt: Date.now() };
+      await gps.updateOne({ busId }, { $set: privacyUpdate }, { upsert: true });
+      return res.json({ ok: true, offRoute: true, nearestStop: privacyUpdate.nearestStop, message: "Passenger location is frozen at the last valid route point." });
+    }
+    const safeUpdate = { ...update, offRoute: false, nearestStop: null, lastOnRouteLatitude: latitude, lastOnRouteLongitude: longitude, offRouteSince: null };
+    await gps.updateOne({ busId }, { $set: safeUpdate }, { upsert: true });
+    res.json({ ok: true, location: safeUpdate, offRoute: false });
   } catch (error) {
     console.error("[gps POST]", error instanceof Error ? error.message : "Unknown error");
     res.status(503).json({ error: "GPS service unavailable. Check MongoDB environment configuration." });
@@ -131,7 +159,7 @@ app.post("/api/drivers/login",async(req,res)=>{
  const phone=String(req.body?.phone||"").replace(/\\D/g,""),password=String(req.body?.password||"");
  try{const db=await getDb(),d=await db.collection("drivers").findOne({phone});if(!d||!secureEqual(passwordHash(password,d.passwordSalt),d.passwordHash))return res.status(401).json({error:"Incorrect mobile number or password."});
  if(["removed","rejected"].includes(d.status))return res.status(403).json({error:"This driver account is no longer active. Contact the Admin."});
- const token=randomBytes(32).toString("base64url");await db.collection("driver_sessions").insertOne({tokenHash:tokenHash(token),driverId:d._id,createdAt:new Date(),expiresAt:new Date(Date.now()+365*86400000)});
+ const token=randomBytes(32).toString("base64url");await db.collection("driver_sessions").insertOne({tokenHash:tokenHash(token),driverId:d._id,createdAt:new Date(),expiresAt:new Date("9999-12-31T23:59:59.999Z")});
  return res.json({token,driver:driverPublic(d)});
  }catch(e){console.error("[driver login]",e);return res.status(503).json({error:"Driver login service unavailable."});}
 });
@@ -145,6 +173,37 @@ app.post("/api/admin/drivers/:id/approve",async(req,res)=>{
  const occupied=await db.collection("drivers").findOne({assignedBusId:busId,status:"approved",_id:{$ne:new ObjectId(req.params.id)}});if(occupied)return res.status(409).json({error:"This bus is already assigned to another active driver."});
  const result=await db.collection("drivers").updateOne({_id:new ObjectId(req.params.id),status:{$in:["pending","approved"]}},{$set:{status:"approved",assignedBusId:busId,approvedAt:new Date()}});if(!result.matchedCount)return res.status(404).json({error:"Driver request not found."});return res.json({ok:true});
  }catch(e){console.error(e);return res.status(503).json({error:"Unable to approve driver."});}
+});
+app.post("/api/admin/drivers/:id/assign",async(req,res)=>{
+ if(!adminOK(req))return res.status(401).json({error:"Admin authentication required."});
+ const busId=String(req.body?.busId||"").trim().toUpperCase();
+ if(!busId)return res.status(400).json({error:"Choose a bus to assign."});
+ try{
+  const db=await getDb(),drivers=db.collection("drivers"),id=new ObjectId(req.params.id);
+  const state=await db.collection("transport_state").findOne({_id:"main"});
+  if(!(state?.buses||[]).some((b:any)=>String(b.id).toUpperCase()===busId))return res.status(404).json({error:"Bus not found in fleet."});
+  const target=await drivers.findOne({_id:id,status:"approved"});
+  if(!target)return res.status(404).json({error:"Approved driver not found."});
+  const occupied=await drivers.findOne({assignedBusId:busId,status:"approved",_id:{$ne:id}});
+  if(occupied)return res.status(409).json({error:"That bus is assigned to another driver. Reassign that driver first."});
+  await drivers.updateOne({_id:id},{$set:{assignedBusId:busId,assignmentUpdatedAt:new Date()}});
+  return res.json({ok:true,driver:driverPublic({...target,assignedBusId:busId})});
+ }catch(e){console.error("[driver assign]",e);return res.status(503).json({error:"Unable to update bus assignment."});}
+});
+app.post("/api/admin/buses/:busId/assign",async(req,res)=>{
+ if(!adminOK(req))return res.status(401).json({error:"Admin authentication required."});
+ const busId=String(req.params.busId||"").trim().toUpperCase(),driverId=String(req.body?.driverId||"").trim();
+ if(!busId||!driverId)return res.status(400).json({error:"Choose both a bus and an approved driver."});
+ try{
+  const db=await getDb(),drivers=db.collection("drivers"),id=new ObjectId(driverId);
+  const state=await db.collection("transport_state").findOne({_id:"main"});
+  if(!(state?.buses||[]).some((b:any)=>String(b.id).toUpperCase()===busId))return res.status(404).json({error:"Bus not found in fleet."});
+  const target=await drivers.findOne({_id:id,status:"approved"});
+  if(!target)return res.status(404).json({error:"Approved driver not found."});
+  await drivers.updateMany({assignedBusId:busId,status:"approved",_id:{$ne:id}},{$set:{assignedBusId:null,assignmentUpdatedAt:new Date()}});
+  await drivers.updateOne({_id:id},{$set:{assignedBusId:busId,assignmentUpdatedAt:new Date()}});
+  return res.json({ok:true,driver:driverPublic({...target,assignedBusId:busId})});
+ }catch(e){console.error("[bus assign]",e);return res.status(503).json({error:"Unable to change bus assignment."});}
 });
 app.post("/api/admin/drivers/:id/reject",async(req,res)=>{if(!adminOK(req))return res.status(401).json({error:"Admin authentication required."});try{const db=await getDb(),id=new ObjectId(req.params.id);const result=await db.collection("drivers").updateOne({_id:id,status:"pending"},{$set:{status:"rejected"}});if(!result.matchedCount)return res.status(404).json({error:"Pending request not found."});await db.collection("driver_sessions").deleteMany({driverId:id});return res.json({ok:true});}catch(e){console.error(e);return res.status(503).json({error:"Unable to reject driver."});}});
 app.delete("/api/admin/drivers/:id",async(req,res)=>{if(!adminOK(req))return res.status(401).json({error:"Admin authentication required."});try{const db=await getDb(),id=new ObjectId(req.params.id);const result=await db.collection("drivers").updateOne({_id:id},{$set:{status:"removed",assignedBusId:null,removedAt:new Date()}});if(!result.matchedCount)return res.status(404).json({error:"Driver not found."});await db.collection("driver_sessions").deleteMany({driverId:id});return res.json({ok:true});}catch(e){console.error(e);return res.status(503).json({error:"Unable to remove driver."});}});

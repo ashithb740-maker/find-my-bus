@@ -1,22 +1,34 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import React,{createContext,useCallback,useContext,useEffect,useMemo,useState} from "react";
-import {advanceBus,hydrateBus,routeStopIds,STOPS,type LiveBus,type BusSeed,type Route,type Trip} from "./transport-data";
+import React,{createContext,useCallback,useContext,useEffect,useMemo,useRef,useState} from "react";
+import {hydrateBus,routeStopIds,STOPS,type LiveBus,type BusSeed,type Route,type Trip} from "./transport-data";
+import {getAdminPin} from "./driver-auth";
 type Alert={id:string;busId:string;stopName:string;threshold:number;enabled:boolean};
-type AppStateValue={buses:LiveBus[];routes:Route[];trips:Trip[];savedBuses:string[];savedRoutes:string[];savedStops:string[];alerts:Alert[];isOffline:boolean;demoLocation:boolean;toggleSaved:(kind:"bus"|"route"|"stop",id:string)=>void;addAlert:(busId:string,stopName:string)=>void;removeAlert:(id:string)=>void;setOffline:(v:boolean)=>void;setDemoLocation:(v:boolean)=>void;addRoute:(x:{id:string;label:string;origin:string;destination:string;stopNames:string[]})=>void;updateRoute:(id:string,x:{origin:string;destination:string;stopNames:string[];routePath?:{latitude:number;longitude:number}[];routeStops?:{name:string;latitude:number;longitude:number}[]})=>void;removeRoute:(id:string)=>void;addTrip:(x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number})=>void;updateTrip:(id:string,x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number})=>void;removeTrip:(id:string)=>void;removeBus:(id:string)=>void;updateBusTelemetry:(id:string,p:{latitude:number;longitude:number;speed:number;heading:number})=>void};
+function normalizeStopName(value:string){return value.trim().toLowerCase().replace(/padil junction/g,"padil").replace(/[^a-z0-9]/g,"");}
+function cleanTripStopTimes<T extends Trip>(trip:T):T{if(!Array.isArray(trip.stopTimes))return trip;const cleaned:{stopName:string;time:string}[]=[];for(const item of trip.stopTimes){const previous=cleaned[cleaned.length-1];if(previous&&normalizeStopName(previous.stopName)===normalizeStopName(item.stopName)){if(normalizeStopName(item.stopName)==="padil")previous.time=item.time;continue;}cleaned.push({...item,stopName:item.stopName.replace(/Padil Junction/gi,"Padil")});}return {...trip,stopTimes:cleaned};}
+type AppStateValue={buses:LiveBus[];routes:Route[];trips:Trip[];savedBuses:string[];savedRoutes:string[];savedStops:string[];alerts:Alert[];isOffline:boolean;demoLocation:boolean;toggleSaved:(kind:"bus"|"route"|"stop",id:string)=>void;addAlert:(busId:string,stopName:string)=>void;removeAlert:(id:string)=>void;setOffline:(v:boolean)=>void;setDemoLocation:(v:boolean)=>void;addRoute:(x:{id:string;label:string;origin:string;destination:string;stopNames:string[]})=>void;updateRoute:(id:string,x:{origin:string;destination:string;stopNames:string[];routePath?:{latitude:number;longitude:number}[];routeStops?:{name:string;latitude:number;longitude:number}[]})=>void;removeRoute:(id:string)=>void;addTrip:(x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number;stopTimes?:{stopName:string;time:string}[]})=>void;updateTrip:(id:string,x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number;stopTimes?:{stopName:string;time:string}[]})=>void;removeTrip:(id:string)=>void;removeBus:(id:string)=>void;updateBusTelemetry:(id:string,p:{latitude:number;longitude:number;speed:number;heading:number;updatedAt?:number;offRoute?:boolean;nearestStop?:LiveBus["nearestStop"]})=>void};
 const C=createContext<AppStateValue|null>(null);const KEY="find-my-bus-local-state-v2";
 const API_BASE_URL=(process.env.EXPO_PUBLIC_API_BASE_URL||"https://find-my-bus-api-8yqn.onrender.com").replace(/\/$/,"");
+function clockMinutes(value:string){const m=value.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);if(!m)return null;let h=Number(m[1])%12;if(m[3]?.toUpperCase()==="PM")h+=12;return h*60+Number(m[2]);}
 export function AppStateProvider({children}:{children:React.ReactNode}){
- const [buses,setBuses]=useState<LiveBus[]>([]),[routes,setRoutes]=useState<Route[]>([]),[trips,setTrips]=useState<Trip[]>([]),[savedBuses,setSavedBuses]=useState<string[]>([]),[savedRoutes,setSavedRoutes]=useState<string[]>([]),[savedStops,setSavedStops]=useState<string[]>([]),[alerts,setAlerts]=useState<Alert[]>([]),[isOffline,setOffline]=useState(false),[demoLocation,setDemoLocation]=useState(true),[hydrated,setHydrated]=useState(false),[remoteReady,setRemoteReady]=useState(false);
- useEffect(()=>{let active=true;const load=async()=>{let localHasData=false;try{const s=await AsyncStorage.getItem(KEY);if(s){const p=JSON.parse(s);localHasData=(p.routes?.length??0)>0||(p.trips?.length??0)>0||(p.buses?.length??0)>0;if(!active)return;setSavedBuses(p.savedBuses??[]);setSavedRoutes(p.savedRoutes??[]);setSavedStops(p.savedStops??[]);setAlerts(p.alerts??[]);setOffline(!!p.isOffline);setDemoLocation(p.demoLocation!==false);setRoutes(p.routes??[]);setTrips(p.trips??[]);setBuses((p.buses??[]).map((b:BusSeed)=>hydrateBus(b)));}}catch{}finally{if(active)setHydrated(true);}try{const response=await fetch(`${API_BASE_URL}/api/transport`,{headers:{Accept:"application/json"}});if(response.ok){const remote=await response.json();if(active&&remote?.exists===true&&Array.isArray(remote.routes)&&Array.isArray(remote.trips)&&Array.isArray(remote.buses)){const remoteHasData=remote.routes.length>0||remote.trips.length>0||remote.buses.length>0;if(remoteHasData||!localHasData){setRoutes(remote.routes);setTrips(remote.trips);setBuses(remote.buses.map((b:BusSeed)=>hydrateBus(b)));}}}}catch{}finally{if(active)setRemoteReady(true);}};void load();return()=>{active=false;}},[]);
- useEffect(()=>{const t=setInterval(()=>{if(!isOffline&&demoLocation)setBuses(c=>c.map(advanceBus));},4000);return()=>clearInterval(t)},[isOffline,demoLocation]);
- useEffect(()=>{if(!hydrated)return;const snapshot={savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,routes,trips,buses:buses.map(({latitude,longitude,currentStop,nextStop,eta,speed,heading,lastUpdated,...seed})=>seed)};AsyncStorage.setItem(KEY,JSON.stringify(snapshot)).catch(()=>{});if(remoteReady){fetch(`${API_BASE_URL}/api/transport`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({routes,trips,buses:snapshot.buses})}).catch(()=>{});}},[savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,routes,trips,buses,hydrated,remoteReady]);
- const updateBusTelemetry=useCallback((id:string,p:{latitude:number;longitude:number;speed:number;heading:number})=>setBuses(current=>current.map(bus=>{
+ const [buses,setBuses]=useState<LiveBus[]>([]),[routes,setRoutes]=useState<Route[]>([]),[trips,setTrips]=useState<Trip[]>([]),[savedBuses,setSavedBuses]=useState<string[]>([]),[savedRoutes,setSavedRoutes]=useState<string[]>([]),[savedStops,setSavedStops]=useState<string[]>([]),[alerts,setAlerts]=useState<Alert[]>([]),[isOffline,setOffline]=useState(false),[demoLocation,setDemoLocation]=useState(false),[hydrated,setHydrated]=useState(false),[remoteReady,setRemoteReady]=useState(false);
+ useEffect(()=>{let active=true;const load=async()=>{let localHasData=false;try{const s=await AsyncStorage.getItem(KEY);if(s){const p=JSON.parse(s);localHasData=(p.routes?.length??0)>0||(p.trips?.length??0)>0||(p.buses?.length??0)>0;if(!active)return;setSavedBuses(p.savedBuses??[]);setSavedRoutes(p.savedRoutes??[]);setSavedStops(p.savedStops??[]);setAlerts(p.alerts??[]);setOffline(!!p.isOffline);setDemoLocation(p.demoLocation!==false);setRoutes(p.routes??[]);setTrips((p.trips??[]).map((t:Trip)=>cleanTripStopTimes(t)));setBuses((p.buses??[]).map((b:BusSeed)=>hydrateBus(b)));}}catch{}finally{if(active)setHydrated(true);}try{const response=await fetch(`${API_BASE_URL}/api/transport`,{headers:{Accept:"application/json"}});if(response.ok){const remote=await response.json();if(active&&remote?.exists===true&&Array.isArray(remote.routes)&&Array.isArray(remote.trips)&&Array.isArray(remote.buses)){const remoteHasData=remote.routes.length>0||remote.trips.length>0||remote.buses.length>0;if(remoteHasData||!localHasData){setRoutes(remote.routes);setTrips(remote.trips.map((t:Trip)=>cleanTripStopTimes(t)));setBuses(remote.buses.map((b:BusSeed)=>hydrateBus(b)));}}}}catch{}finally{if(active)setRemoteReady(true);}};void load();return()=>{active=false;}},[]);
+ // Passenger clients never invent bus movement.
+ const transportSeeds=useMemo(()=>buses.map(({latitude,longitude,currentStop,nextStop,eta,speed,heading,lastUpdated,gpsLive,gpsOffRoute,nearestStop,gpsProgress,directionCandidate,directionVotes,...seed})=>seed),[buses]);
+ const transportSignature=useMemo(()=>JSON.stringify({routes,trips,buses:transportSeeds.map(({progress,status,...seed})=>seed)}),[routes,trips,transportSeeds]);
+ const lastRemoteSignature=useRef("");
+ useEffect(()=>{if(!hydrated)return;const snapshot={savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,routes,trips,buses:transportSeeds};AsyncStorage.setItem(KEY,JSON.stringify(snapshot)).catch(()=>{});},[savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,routes,trips,transportSignature,hydrated]);
+ useEffect(()=>{if(!hydrated||!remoteReady||lastRemoteSignature.current===transportSignature)return;let active=true;const save=async()=>{const pin=await getAdminPin();if(!active)return;if(!pin){lastRemoteSignature.current=transportSignature;return;}lastRemoteSignature.current=transportSignature;try{const response=await fetch(`${API_BASE_URL}/api/transport`,{method:"PUT",headers:{"Content-Type":"application/json","X-Admin-Pin":pin},body:JSON.stringify({routes,trips,buses:transportSeeds})});if(!response.ok)lastRemoteSignature.current="";}catch{lastRemoteSignature.current="";}};void save();return()=>{active=false;};},[hydrated,remoteReady,transportSignature,routes,trips,transportSeeds]);
+ const busIdsKey=useMemo(()=>buses.map(b=>b.id).sort().join("|"),[buses]);
+ const updateBusTelemetry=useCallback((id:string,p:{latitude:number;longitude:number;speed:number;heading:number;updatedAt?:number;offRoute?:boolean;nearestStop?:LiveBus["nearestStop"]})=>setBuses(current=>current.map(bus=>{
   if(bus.id!==id)return bus;
   const route=routes.find(item=>item.id===bus.routeId);
-  // Keep one canonical stop order (Lalbagh -> Padil). Direction is inferred from GPS progress.
-  let stops=route?.routeStops?.length
-    ? route.routeStops.map(stop=>({name:stop.name,latitude:Number(stop.latitude),longitude:Number(stop.longitude)})).filter(stop=>Number.isFinite(stop.latitude)&&Number.isFinite(stop.longitude))
-    : [];
+  // 61K always uses one canonical stop sequence. GPS progress is measured in this order.
+  const canonical61K=[["Lalbagh","lalbagh"],["Kadri Park","kadri"],["KPT","kpt"],["Nanthoor","nanthoor"],["Mallikatte","mallikatte"],["Bendoor","bendoorwell"],["Kankanady","kankanady"],["Pumpwell","pumpwell"],["Padil","padil"]] as const;
+  let stops=route?.id==="61K"
+    ? canonical61K.map(([name,id])=>{const aliases:Record<string,string[]>={lalbagh:["lalbagh","lalbagh (ksrtc bus stand)"],kadri:["kadri","kadri park"],kpt:["kpt"],nanthoor:["nanthoor","nantoor"],mallikatte:["mallikatte"],bendoorwell:["bendoor","bendoorwell"],kankanady:["kankanady"],pumpwell:["pumpwell"],padil:["padil","padil junction"]};const saved=(route.routeStops??[]).find(s=>aliases[id].includes(s.name.trim().toLowerCase()));const fallback=STOPS.find(item=>item.id===id)!;return{name,latitude:Number(saved?.latitude??fallback.latitude),longitude:Number(saved?.longitude??fallback.longitude)};})
+    : route?.routeStops?.length
+      ? route.routeStops.map(stop=>({name:stop.name,latitude:Number(stop.latitude),longitude:Number(stop.longitude)})).filter(stop=>Number.isFinite(stop.latitude)&&Number.isFinite(stop.longitude))
+      : [];
   if(!stops.length){
     const names=route?.stopNames?.length?route.stopNames:(bus.stopNames??[]);
     const aliases:Record<string,string>={"lalbagh (ksrtc bus stand)":"lalbagh","kadri park":"kadri","nanthoor":"nanthoor","kpt":"kpt","mallikatte":"mallikatte","bendoor":"bendoorwell","kankanady":"kankanady","pumpwell":"pumpwell","padil":"padil"};
@@ -32,24 +44,36 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     }
     rawProgress=Math.max(0,Math.min(1,(bestIndex+bestLocal)/(stops.length-1)));
   }
-  let direction: "FORWARD"|"REVERSE"=bus.direction??"FORWARD";
+  let direction:"FORWARD"|"REVERSE"=bus.direction??"FORWARD";
   let directionCandidate=bus.directionCandidate,directionVotes=bus.directionVotes??0;
   const distanceMetres=Math.sqrt(bestDistance);
-  if(bus.gpsProgress===undefined&&stops.length>=2&&p.speed>=8&&distanceMetres<250){
-    const a=stops[bestIndex],b=stops[bestIndex+1],bearing=(Math.atan2((b.longitude-a.longitude)*Math.cos(p.latitude*Math.PI/180),b.latitude-a.latitude)*180/Math.PI+360)%360;
+  if(stops.length>=2&&p.speed>=5&&distanceMetres<300){
+    const a=stops[bestIndex],b=stops[bestIndex+1];
+    const bearing=(Math.atan2((b.longitude-a.longitude)*Math.cos(p.latitude*Math.PI/180),b.latitude-a.latitude)*180/Math.PI+360)%360;
     const angleDiff=(x:number,y:number)=>Math.abs(((x-y+540)%360)-180);
     const forwardDiff=angleDiff(p.heading,bearing),reverseDiff=angleDiff(p.heading,(bearing+180)%360);
-    if(reverseDiff+35<forwardDiff)direction="REVERSE";
-  }else if(bus.gpsProgress!==undefined&&p.speed>=3&&distanceMetres<250){
+    // Use the live GPS heading immediately when it clearly favours one travel direction.
+    if(forwardDiff+25<reverseDiff){direction="FORWARD";directionCandidate=undefined;directionVotes=0;}
+    else if(reverseDiff+25<forwardDiff){direction="REVERSE";directionCandidate=undefined;directionVotes=0;}
+    else if(bus.gpsProgress!==undefined){
+      const delta=rawProgress-bus.gpsProgress;
+      if(Math.abs(delta)>=0.001){
+        const observed:"FORWARD"|"REVERSE"=delta>0?"FORWARD":"REVERSE";
+        if(observed===direction){directionCandidate=undefined;directionVotes=0;}
+        else if(directionCandidate===observed)directionVotes+=1;
+        else{directionCandidate=observed;directionVotes=1;}
+        if(directionVotes>=2){direction=observed;directionCandidate=undefined;directionVotes=0;}
+      }
+    }
+  }else if(bus.gpsProgress!==undefined&&stops.length>=2){
     const delta=rawProgress-bus.gpsProgress;
-    if(Math.abs(delta)>=0.004){
-      const observed: "FORWARD"|"REVERSE"=delta>0?"FORWARD":"REVERSE";
+    if(Math.abs(delta)>=0.001){
+      const observed:"FORWARD"|"REVERSE"=delta>0?"FORWARD":"REVERSE";
       if(observed===direction){directionCandidate=undefined;directionVotes=0;}
-      else if(directionCandidate===observed){directionVotes+=1;}
+      else if(directionCandidate===observed)directionVotes+=1;
       else{directionCandidate=observed;directionVotes=1;}
-      // Require three consecutive meaningful GPS movements before reversing the passenger chart.
-      if(directionVotes>=3){direction=observed;directionCandidate=undefined;directionVotes=0;}
-    }else if(Math.abs(delta)<0.0015){directionCandidate=undefined;directionVotes=0;}
+      if(directionVotes>=2){direction=observed;directionCandidate=undefined;directionVotes=0;}
+    }
   }
   const travelStops=direction==="REVERSE"?[...stops].reverse():stops;
   const travelProgress=direction==="REVERSE"?1-rawProgress:rawProgress;
@@ -57,10 +81,16 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const segment=Math.min(Math.floor(scaled),Math.max(0,travelStops.length-2));
   const currentStop=travelStops[segment]?.name??bus.currentStop;
   const nextStop=travelStops[Math.min(segment+1,travelStops.length-1)]?.name??currentStop;
-  const remainingStops=Math.max(0,travelStops.length-1-Math.floor(scaled));
-  const eta=Math.max(1,Math.round(remainingStops*4+Math.max(0,1-(scaled%1))*3));
-  return {...bus,...p,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,lastUpdated:Date.now()};
-})),[routes]);
+  const targetStop=travelStops[Math.min(segment+1,travelStops.length-1)];
+  const targetDistanceKm=targetStop?Math.hypot((targetStop.latitude-p.latitude)*111.32,(targetStop.longitude-p.longitude)*111.32*Math.cos(p.latitude*Math.PI/180)):0;
+  const eta=p.speed>=2?Math.max(1,Math.round(targetDistanceKm/p.speed*60)):0;
+  const scheduledTrip=trips.find(t=>t.id===bus.tripId)??trips.find(t=>t.busId===bus.id&&t.routeId===bus.routeId&&t.direction===direction);
+  let status:BusSeed["status"]=bus.status==="STOPPED"?"STOPPED":"ON TIME";
+  if(scheduledTrip){const departure=clockMinutes(scheduledTrip.departureTime),arrival=clockMinutes(scheduledTrip.arrivalTime);if(departure!==null&&arrival!==null){const planned=(arrival-departure+1440)%1440,elapsed=(new Date().getHours()*60+new Date().getMinutes())-departure;if(planned>0&&elapsed>5&&travelProgress<Math.min(1,elapsed/planned)-0.12)status="DELAYED";}}
+  return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??Date.now(),gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,status};
+})),[routes,trips]);
+useEffect(()=>{if(!busIdsKey)return;let active=true;const refresh=async()=>{await Promise.all(busIdsKey.split("|").map(async id=>{try{const response=await fetch(`${API_BASE_URL}/api/gps?busId=${encodeURIComponent(id)}`,{cache:"no-store"});if(!response.ok)return;const gps=await response.json();if(active&&Number.isFinite(gps.latitude)&&Number.isFinite(gps.longitude))updateBusTelemetry(id,{latitude:gps.latitude,longitude:gps.longitude,speed:Number(gps.speed)||0,heading:Number(gps.heading)||0,updatedAt:Number(gps.updatedAt)||Date.now(),offRoute:!!gps.offRoute,nearestStop:gps.nearestStop??null});}catch{}}));};void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>{active=false;clearInterval(timer);};},[busIdsKey,updateBusTelemetry]);
+
  const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
  addAlert:(busId,stopName)=>setAlerts(c=>c.some(x=>x.busId===busId&&x.stopName===stopName)?c:[...c,{id:`${busId}-${stopName}`,busId,stopName,threshold:5,enabled:true}]),
@@ -68,8 +98,8 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
  addRoute:x=>{const stops=[x.origin.trim(),...x.stopNames.map(s=>s.trim()).filter(Boolean),x.destination.trim()];const r:Route={id:x.id.trim(),label:x.label.trim(),origin:stops[0],destination:stops.at(-1)!,stopNames:stops,stopIds:routeStopIds(stops),duration:Math.max(5,(stops.length-1)*10),fare:Math.max(5,(stops.length-1)*5),frequency:"Scheduled trips",firstBus:"",lastBus:"",color:"#0E7490"};setRoutes(c=>[...c,r]);},
  updateRoute:(id,x)=>{const stops=[x.origin.trim(),...x.stopNames.map(s=>s.trim()).filter(Boolean),x.destination.trim()];setRoutes(c=>c.map(r=>r.id===id?{...r,origin:stops[0],destination:stops.at(-1)!,stopNames:stops,stopIds:routeStopIds(stops),routePath:x.routePath??r.routePath,routeStops:x.routeStops??r.routeStops,duration:Math.max(5,(stops.length-1)*10),fare:Math.max(5,(stops.length-1)*5)}:r));setBuses(c=>c.map(b=>b.routeId===id?hydrateBus({...b,stopNames:stops}):b));},
  removeRoute:id=>{setRoutes(c=>c.filter(r=>r.id!==id));setTrips(c=>c.filter(t=>t.routeId!==id));setBuses(c=>c.filter(b=>b.routeId!==id));},
- addTrip:x=>{const r=routes.find(a=>a.id===x.routeId);if(!r)return;const id=`${r.id}-${x.direction}-${Date.now()}`,from=x.direction==="FORWARD"?r.origin:r.destination,to=x.direction==="FORWARD"?r.destination:r.origin,t:Trip={id,routeId:r.id,busId:x.busId.trim().toUpperCase(),direction:x.direction,fromStop:from,toStop:to,departureTime:x.departureTime.trim(),arrivalTime:x.arrivalTime.trim(),breakMinutes:x.breakMinutes};setTrips(c=>[...c,t]);setBuses(c=>c.some(b=>b.id===t.busId)?c:[...c,hydrateBus({id:t.busId,routeId:r.id,vehicle:t.busId,routeName:r.label,stopNames:r.stopNames,direction:t.direction,tripId:t.id,departureTime:t.departureTime,lastTripTime:t.arrivalTime,progress:.05,status:"ON TIME"})]);},
- updateTrip:(id,x)=>{const r=routes.find(a=>a.id===x.routeId);if(!r)return;const from=x.direction==="FORWARD"?r.origin:r.destination,to=x.direction==="FORWARD"?r.destination:r.origin;const normalizedBusId=x.busId.trim().toUpperCase();setTrips(c=>c.map(t=>t.id===id?{...t,routeId:r.id,busId:normalizedBusId,direction:x.direction,fromStop:from,toStop:to,departureTime:x.departureTime.trim(),arrivalTime:x.arrivalTime.trim(),breakMinutes:x.breakMinutes}:t));setBuses(c=>{const existing=c.find(b=>b.tripId===id);if(!existing)return [...c,hydrateBus({id:normalizedBusId,routeId:r.id,vehicle:normalizedBusId,routeName:r.label,stopNames:r.stopNames,direction:x.direction,tripId:id,departureTime:x.departureTime.trim(),lastTripTime:x.arrivalTime.trim(),progress:0,status:"ON TIME"})];return c.map(b=>b.tripId===id?hydrateBus({...b,id:normalizedBusId,vehicle:normalizedBusId,routeId:r.id,routeName:r.label,stopNames:r.stopNames,direction:x.direction,departureTime:x.departureTime.trim(),lastTripTime:x.arrivalTime.trim()}):b);});},
+ addTrip:x=>{const r=routes.find(a=>a.id===x.routeId);if(!r)return;const id=`${r.id}-${x.direction}-${Date.now()}-${Math.floor(Math.random()*100000)}`,from=x.direction==="FORWARD"?r.origin:r.destination,to=x.direction==="FORWARD"?r.destination:r.origin,t:Trip={id,routeId:r.id,busId:x.busId.trim().toUpperCase(),direction:x.direction,fromStop:from,toStop:to,departureTime:x.departureTime.trim(),arrivalTime:x.arrivalTime.trim(),breakMinutes:x.breakMinutes,stopTimes:x.stopTimes};setTrips(c=>[...c,t]);setBuses(c=>c.some(b=>b.id===t.busId)?c:[...c,hydrateBus({id:t.busId,routeId:r.id,vehicle:t.busId,routeName:r.label,stopNames:r.stopNames,direction:t.direction,tripId:t.id,departureTime:t.departureTime,lastTripTime:t.arrivalTime,progress:.05,status:"ON TIME"})]);},
+ updateTrip:(id,x)=>{const r=routes.find(a=>a.id===x.routeId);if(!r)return;const from=x.direction==="FORWARD"?r.origin:r.destination,to=x.direction==="FORWARD"?r.destination:r.origin;const normalizedBusId=x.busId.trim().toUpperCase();setTrips(c=>c.map(t=>t.id===id?{...t,routeId:r.id,busId:normalizedBusId,direction:x.direction,fromStop:from,toStop:to,departureTime:x.departureTime.trim(),arrivalTime:x.arrivalTime.trim(),breakMinutes:x.breakMinutes,stopTimes:x.stopTimes}:t));setBuses(c=>{const existing=c.find(b=>b.tripId===id);if(!existing)return [...c,hydrateBus({id:normalizedBusId,routeId:r.id,vehicle:normalizedBusId,routeName:r.label,stopNames:r.stopNames,direction:x.direction,tripId:id,departureTime:x.departureTime.trim(),lastTripTime:x.arrivalTime.trim(),progress:0,status:"ON TIME"})];return c.map(b=>b.tripId===id?hydrateBus({...b,id:normalizedBusId,vehicle:normalizedBusId,routeId:r.id,routeName:r.label,stopNames:r.stopNames,direction:x.direction,departureTime:x.departureTime.trim(),lastTripTime:x.arrivalTime.trim()}):b);});},
  removeTrip:id=>{setTrips(c=>c.filter(t=>t.id!==id));setBuses(c=>c.filter(b=>b.tripId!==id));},
  removeBus:id=>{setBuses(c=>c.filter(b=>b.id!==id));setTrips(c=>c.filter(t=>t.busId!==id));},updateBusTelemetry}),[buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,updateBusTelemetry]);
  return <C.Provider value={value}>{children}</C.Provider>;
