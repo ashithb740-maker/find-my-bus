@@ -35,6 +35,16 @@ function build61KStopTimes(routeStopNames:string[],direction:"FORWARD"|"REVERSE"
 
 export default function AdminScreen(){const colors=useColors();const scrollRef=useRef<ScrollView|null>(null),routeFormY=useRef(0),tripFormY=useRef(0);const{buses,routes,trips,addRoute,updateRoute,removeRoute,addTrip,updateTrip,removeTrip,removeBus}=useAppState();const autoLoaded61K=useRef(false);const[editingRouteId,setEditingRouteId]=useState<string|null>(null),[editingTripId,setEditingTripId]=useState<string|null>(null);const[id,setId]=useState(""),[origin,setOrigin]=useState(""),[destination,setDestination]=useState(""),[stops,setStops]=useState<string[]>([""]),[routeId,setRouteId]=useState(""),[bus,setBus]=useState(""),[direction,setDirection]=useState<"FORWARD"|"REVERSE">("FORWARD"),[departure,setDeparture]=useState(""),[arrival,setArrival]=useState(""),[stopTimesText,setStopTimesText]=useState(""),[message,setMessage]=useState("");
 useEffect(()=>{if(editingRouteId!==null)requestAnimationFrame(()=>scrollRef.current?.scrollTo({y:Math.max(0,routeFormY.current-12),animated:true}));},[editingRouteId]);useEffect(()=>{if(editingTripId!==null)requestAnimationFrame(()=>scrollRef.current?.scrollTo({y:Math.max(0,tripFormY.current-12),animated:true}));},[editingTripId]);useEffect(()=>{
+ const route=routes.find(item=>item.id==="61K");
+ if(!route)return;
+ const clean=(value:string)=>value.trim().toLowerCase()==="padil junction"?"Padil":value;
+ const destination=clean(route.destination);
+ const stopNames=route.stopNames.map(clean);
+ const routeStops=route.routeStops?.map(stop=>({...stop,name:clean(stop.name)}));
+ const changed=destination!==route.destination||stopNames.some((name,index)=>name!==route.stopNames[index])||routeStops?.some((stop,index)=>stop.name!==route.routeStops?.[index]?.name);
+ if(changed)updateRoute("61K",{origin:route.origin,destination,stopNames,...(route.routePath?{routePath:route.routePath}:{}),...(routeStops?{routeStops}:{})});
+},[routes,updateRoute]);
+useEffect(()=>{
  if(autoLoaded61K.current)return;
  const route=routes.find(item=>item.id==="61K");
  if(!route)return;
