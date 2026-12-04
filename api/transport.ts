@@ -4,6 +4,14 @@ const uri = process.env.MONGODB_URI;
 const databaseName = process.env.MONGODB_DATABASE || "findmybus";
 const collectionName = "transport_state";
 
+type TransportState = {
+  _id: string;
+  routes: unknown[];
+  trips: unknown[];
+  buses: unknown[];
+  updatedAt?: Date;
+};
+
 let clientPromise: Promise<MongoClient> | undefined;
 
 function getClient() {
@@ -29,7 +37,7 @@ export default async function handler(req: any, res: any) {
 
   try {
     const client = await getClient();
-    const collection = client.db(databaseName).collection(collectionName);
+    const collection = client.db(databaseName).collection<TransportState>(collectionName);
     const id = "main";
 
     if (req.method === "GET") {
