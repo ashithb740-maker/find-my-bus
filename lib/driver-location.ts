@@ -2,7 +2,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Platform } from "react-native";
 import * as Location from "expo-location";
 import * as TaskManager from "expo-task-manager";
-import { driverApi } from "@/lib/driver-auth";
+
 
 const TASK_NAME = "find-my-bus-driver-location";
 const SESSION_KEY = "fmb-active-driver-gps";
@@ -19,11 +19,11 @@ async function publishLocation(session: GpsSession, coords: LocationPayload) {
     speed: Math.max(0, Math.round((coords.speed ?? 0) * 3.6)),
     heading: Math.round(coords.heading ?? session.heading),
   };
-  await driverApi("/api/gps", { method: "POST", body: JSON.stringify(payload) });
+  const response = await fetch("https://find--my--bus.vercel.app/api/gps", {\n    method: "POST",\n    headers: { "Content-Type": "application/json" },\n    body: JSON.stringify(payload),\n  });\n  if (!response.ok) throw new Error("Could not send bus location to the live tracking service.");
 }
 
 // Task registration must happen at module scope so Android can invoke it while the UI is closed.
-if (!TaskManager.isTaskDefined(TASK_NAME)) {
+if (Platform.OS !== "web" && !TaskManager.isTaskDefined(TASK_NAME)) {
   TaskManager.defineTask(TASK_NAME, async ({ data, error }) => {
     if (error) return;
     const locations = (data as { locations?: Location.LocationObject[] } | undefined)?.locations;
