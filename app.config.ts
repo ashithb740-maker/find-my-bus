@@ -64,7 +64,7 @@ const config: ExpoConfig = {
     edgeToEdgeEnabled: true,
     predictiveBackGestureEnabled: false,
     package: env.androidPackage,
-    permissions: ["POST_NOTIFICATIONS", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"],
+    permissions: ["POST_NOTIFICATIONS", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_LOCATION"],
     intentFilters: [
       {
         action: "VIEW",
@@ -86,7 +86,7 @@ const config: ExpoConfig = {
   },
   plugins: [
     "expo-router",
-    ["expo-location", { locationWhenInUsePermission: "Find My Bus uses your location to show nearby buses and stops." }],
+    ["expo-location", {\n      locationWhenInUsePermission: "Find My Bus uses your location to share your bus position during an active trip.",\n      locationAlwaysAndWhenInUsePermission: "Find My Bus needs background location access to keep sharing your bus position while the driver app is minimized during an active trip.",\n      isAndroidBackgroundLocationEnabled: true,\n      isAndroidForegroundServiceEnabled: true,\n    }],
     [
       "expo-audio",
       {
