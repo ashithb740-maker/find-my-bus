@@ -86,7 +86,15 @@ const config: ExpoConfig = {
   },
   plugins: [
     "expo-router",
-    ["expo-location", {\n      locationWhenInUsePermission: "Find My Bus uses your location to share your bus position during an active trip.",\n      locationAlwaysAndWhenInUsePermission: "Find My Bus needs background location access to keep sharing your bus position while the driver app is minimized during an active trip.",\n      isAndroidBackgroundLocationEnabled: true,\n      isAndroidForegroundServiceEnabled: true,\n    }],
+    [
+      "expo-location",
+      {
+        locationWhenInUsePermission: "Find My Bus uses your location to share your bus position during an active trip.",
+        locationAlwaysAndWhenInUsePermission: "Find My Bus needs background location access to keep sharing your bus position while the driver app is minimized during an active trip.",
+        isAndroidBackgroundLocationEnabled: true,
+        isAndroidForegroundServiceEnabled: true,
+      },
+    ],
     [
       "expo-audio",
       {
