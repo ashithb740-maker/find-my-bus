@@ -19,7 +19,12 @@ async function publishLocation(session: GpsSession, coords: LocationPayload) {
     speed: Math.max(0, Math.round((coords.speed ?? 0) * 3.6)),
     heading: Math.round(coords.heading ?? session.heading),
   };
-  const response = await fetch("https://find--my--bus.vercel.app/api/gps", {\n    method: "POST",\n    headers: { "Content-Type": "application/json" },\n    body: JSON.stringify(payload),\n  });\n  if (!response.ok) throw new Error("Could not send bus location to the live tracking service.");
+  const response = await fetch("https://find--my--bus.vercel.app/api/gps", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error("Could not send bus location to the live tracking service.");
 }
 
 // Task registration must happen at module scope so Android can invoke it while the UI is closed.
