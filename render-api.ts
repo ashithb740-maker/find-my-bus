@@ -63,72 +63,99 @@ app.put("/api/transport", async (req, res) => {
 });
 
 type RoutePoint = { latitude:number; longitude:number };
-function distanceToRouteMetres(point:RoutePoint,path:RoutePoint[]){
- if(path.length<2)return Infinity;const latScale=111320,lonScale=111320*Math.cos(point.latitude*Math.PI/180);let best=Infinity;
- for(let i=0;i<path.length-1;i++){const a=path[i],b=path[i+1],ax=(a.longitude-point.longitude)*lonScale,ay=(a.latitude-point.latitude)*latScale,bx=(b.longitude-point.longitude)*lonScale,by=(b.latitude-point.latitude)*latScale,dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));best=Math.min(best,Math.hypot(ax+t*dx,ay+t*dy));}return best;
+function projectOntoRoute(point:RoutePoint,path:RoutePoint[]){
+ if(path.length<2)return null;
+ const latScale=111320,lonScale=111320*Math.cos(point.latitude*Math.PI/180);
+ let bestDistance=Infinity,bestPoint:RoutePoint|null=null;
+ for(let i=0;i<path.length-1;i++){
+  const a=path[i],b=path[i+1];
+  const ax=(a.longitude-point.longitude)*lonScale,ay=(a.latitude-point.latitude)*latScale;
+  const bx=(b.longitude-point.longitude)*lonScale,by=(b.latitude-point.latitude)*latScale;
+  const dx=bx-ax,dy=by-ay,len=dx*dx+dy*dy||1;
+  const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/len));
+  const distance=Math.hypot(ax+t*dx,ay+t*dy);
+  if(distance<bestDistance){
+   bestDistance=distance;
+   bestPoint={latitude:a.latitude+(b.latitude-a.latitude)*t,longitude:a.longitude+(b.longitude-a.longitude)*t};
+  }
+ }
+ return bestPoint?{point:bestPoint,distanceMetres:bestDistance}:null;
 }
-function nearestRouteStop(point:RoutePoint,stops:any[]){let best:any=null,bestDistance=Infinity;for(const stop of Array.isArray(stops)?stops:[]){const latitude=Number(stop.latitude),longitude=Number(stop.longitude);if(!Number.isFinite(latitude)||!Number.isFinite(longitude))continue;const distance=Math.hypot((latitude-point.latitude)*111320,(longitude-point.longitude)*111320*Math.cos(point.latitude*Math.PI/180));if(distance<bestDistance){bestDistance=distance;best=stop;}}return best?{name:String(best.name||"Nearest stop"),distanceMetres:Math.round(bestDistance),latitude:Number(best.latitude),longitude:Number(best.longitude)}:null;}
-\napp.get("/api/gps", async (req, res) => {
-  const busId = String(req.query.busId || "").trim().toUpperCase();
-  if (!busId) return res.status(400).json({ error: "busId is required" });
-  try {
-    const location: any = await (await getDb()).collection("live_gps").findOne({ busId }, { projection: { _id: 0 } });
-    if (!location) return res.status(404).json({ error: "No GPS update for this bus yet" });
-    // Passenger responses expose only the last accepted on-route point, never off-route GPS.
-    res.json({ ...location, latitude: location.lastOnRouteLatitude ?? location.latitude, longitude: location.lastOnRouteLongitude ?? location.longitude, nearestStop: location.nearestStop ?? null, offRoute: Boolean(location.offRoute) });
-  } catch (error) {
-    console.error("[gps GET]", error instanceof Error ? error.message : "Unknown error");
-    res.status(503).json({ error: "GPS service unavailable. Check MongoDB environment configuration." });
-  }
+function nearestRouteStop(point:RoutePoint,stops:any[]){
+ let best:any=null,bestDistance=Infinity;
+ for(const stop of Array.isArray(stops)?stops:[]){
+  const latitude=Number(stop.latitude),longitude=Number(stop.longitude);
+  if(!Number.isFinite(latitude)||!Number.isFinite(longitude))continue;
+  const distance=Math.hypot((latitude-point.latitude)*111320,(longitude-point.longitude)*111320*Math.cos(point.latitude*Math.PI/180));
+  if(distance<bestDistance){bestDistance=distance;best={name:String(stop.name||"Nearest route stop"),latitude,longitude};}
+ }
+ return best?{...best,distanceMetres:Math.round(bestDistance)}:null;
+}
+app.get("/api/gps", async (req, res) => {
+ const busId=String(req.query.busId||"").trim().toUpperCase();
+ if(!busId)return res.status(400).json({error:"busId is required"});
+ try{
+  const location:any=await(await getDb()).collection("live_gps").findOne({busId},{projection:{_id:0}});
+  if(!location)return res.status(404).json({error:"No GPS update for this bus yet"});
+  // Only sanitized route coordinates or a configured stop are ever returned to passengers.
+  return res.json({
+   busId:location.busId,
+   latitude:Number(location.latitude),
+   longitude:Number(location.longitude),
+   speed:location.offRoute?0:Number(location.speed)||0,
+   heading:Number(location.heading)||0,
+   updatedAt:Number(location.updatedAt)||Date.now(),
+   offRoute:Boolean(location.offRoute),
+   nearestStop:location.nearestStop??null
+  });
+ }catch(error){
+  console.error("[gps GET]",error instanceof Error?error.message:"Unknown error");
+  return res.status(503).json({error:"GPS service unavailable. Check MongoDB environment configuration."});
+ }
 });
-
-app.post("/api/gps", async (req, res) => {
-  const body = req.body;
-  const busId = typeof body?.busId === "string" ? body.busId.trim().toUpperCase() : "";
-  const latitude = Number(body?.latitude);
-  const longitude = Number(body?.longitude);
-  const speed = Number(body?.speed);
-  const heading = Number(body?.heading);
-  if (!busId || busId.length > 40 || !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
-      !Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
-    return res.status(400).json({ error: "Valid busId, latitude and longitude are required" });
+app.post("/api/gps",async(req,res)=>{
+ const body=req.body;
+ const busId=typeof body?.busId==="string"?body.busId.trim().toUpperCase():"";
+ const latitude=Number(body?.latitude),longitude=Number(body?.longitude);
+ const speed=Number(body?.speed),heading=Number(body?.heading);
+ if(!busId||busId.length>40||!Number.isFinite(latitude)||latitude< -90||latitude>90||!Number.isFinite(longitude)||longitude< -180||longitude>180)
+  return res.status(400).json({error:"Valid busId, latitude and longitude are required"});
+ try{
+  if(!(await requireApprovedDriver(req,res,busId)))return;
+  const db=await getDb();
+  const state:any=await db.collection("transport_state").findOne({_id:"main"});
+  const bus=(state?.buses||[]).find((item:any)=>String(item.id).toUpperCase()===busId);
+  const route=(state?.routes||[]).find((item:any)=>item.id===bus?.routeId);
+  const routePath:RoutePoint[]=Array.isArray(route?.routePath)?route.routePath:[];
+  const routeStops:RoutePoint[]=Array.isArray(route?.routeStops)?route.routeStops:[];
+  const allowedPath=routePath.length>=2?routePath:routeStops;
+  if(allowedPath.length<2){
+   return res.status(409).json({error:"This bus has no configured route geometry. GPS is not published until Admin saves at least two route points."});
   }
-  const update = {
-    busId, latitude, longitude,
-    speed: Number.isFinite(speed) ? Math.max(0, speed) : 0,
-    heading: Number.isFinite(heading) ? heading : 0,
-    updatedAt: Date.now()
-  };
-  try {
-    if (!(await requireApprovedDriver(req, res, busId))) return;
-    const db = await getDb();
-    const state: any = await db.collection("transport_state").findOne({ _id: "main" });
-    const bus = (state?.buses || []).find((item: any) => String(item.id).toUpperCase() === busId);
-    const route = (state?.routes || []).find((item: any) => item.id === bus?.routeId);
-    const routePath: RoutePoint[] = Array.isArray(route?.routePath) ? route.routePath : [];
-    const routeStops: RoutePoint[] = Array.isArray(route?.routeStops) ? route.routeStops : [];
-    const allowedPath = routePath.length >= 2 ? routePath : routeStops;
-    const gps = db.collection("live_gps");
-    const previous: any = await gps.findOne({ busId }, { projection: { _id: 0 } });
-    if (allowedPath.length >= 2 && distanceToRouteMetres({ latitude, longitude }, allowedPath) > 180) {
-      const lastPoint: RoutePoint = previous?.lastOnRouteLatitude != null && previous?.lastOnRouteLongitude != null
-        ? { latitude: previous.lastOnRouteLatitude, longitude: previous.lastOnRouteLongitude }
-        : previous && !previous.offRoute && Number.isFinite(previous.latitude) && Number.isFinite(previous.longitude)
-          ? { latitude: previous.latitude, longitude: previous.longitude }
-          : { latitude: allowedPath[0].latitude, longitude: allowedPath[0].longitude };
-      const privacyUpdate = { offRoute: true, nearestStop: nearestRouteStop(lastPoint, routeStops), offRouteSince: previous?.offRouteSince || Date.now(), updatedAt: Date.now() };
-      await gps.updateOne({ busId }, { $set: privacyUpdate }, { upsert: true });
-      return res.json({ ok: true, offRoute: true, nearestStop: privacyUpdate.nearestStop, message: "Passenger location is frozen at the last valid route point." });
-    }
-    const safeUpdate = { ...update, offRoute: false, nearestStop: null, lastOnRouteLatitude: latitude, lastOnRouteLongitude: longitude, offRouteSince: null };
-    await gps.updateOne({ busId }, { $set: safeUpdate }, { upsert: true });
-    res.json({ ok: true, location: safeUpdate, offRoute: false });
-  } catch (error) {
-    console.error("[gps POST]", error instanceof Error ? error.message : "Unknown error");
-    res.status(503).json({ error: "GPS service unavailable. Check MongoDB environment configuration." });
+  const rawPoint={latitude,longitude};
+  const projected=projectOntoRoute(rawPoint,allowedPath);
+  if(!projected)return res.status(409).json({error:"Unable to project GPS onto the configured route."});
+  const gps=db.collection("live_gps");
+  const updatedAt=Date.now();
+  if(projected.distanceMetres>180){
+   const nearest=nearestRouteStop(rawPoint,routeStops);
+   if(!nearest){
+    return res.status(409).json({error:"No configured route stops are available. GPS is not published for privacy."});
+   }
+   // Never persist the driver's off-route coordinates. Publish only the nearest configured stop.
+   const safeUpdate={busId,latitude:nearest.latitude,longitude:nearest.longitude,speed:0,heading:0,updatedAt,offRoute:true,nearestStop:nearest};
+   await gps.updateOne({busId},{$set:safeUpdate},{upsert:true});
+   return res.json({ok:true,offRoute:true,nearestStop:nearest,message:"Bus marker moved to the nearest configured route stop. Driver coordinates are not shared."});
   }
+  // Even on-route GPS is projected onto the configured polyline before it is stored or shared.
+  const safeUpdate={busId,latitude:projected.point.latitude,longitude:projected.point.longitude,speed:Number.isFinite(speed)?Math.max(0,speed):0,heading:Number.isFinite(heading)?heading:0,updatedAt,offRoute:false,nearestStop:null};
+  await gps.updateOne({busId},{$set:safeUpdate},{upsert:true});
+  return res.json({ok:true,location:safeUpdate,offRoute:false});
+ }catch(error){
+  console.error("[gps POST]",error instanceof Error?error.message:"Unknown error");
+  return res.status(503).json({error:"GPS service unavailable. Check MongoDB environment configuration."});
+ }
 });
-
 
 const tokenHash=(token:string)=>createHash("sha256").update(token).digest("hex");
 const passwordHash=(password:string,salt:string)=>scryptSync(password,salt,64).toString("hex");
