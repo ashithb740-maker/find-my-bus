@@ -15,7 +15,7 @@ function clockMinutes(value:string){const m=value.trim().match(/^(\d{1,2}):(\d{2
 // not guessed arrivals. Intermediate stops are interpolated only between checkpoints.
 const SIXTY_ONE_K_TIMETABLE={
  FORWARD:{
-  stops:["Lalbagh","Nanthoor","Pumpwell"],
+  stops:["KSRTC","Nanthoor","Pumpwell"],
   times:[["7:25 AM","7:35 AM","7:45 AM"],["9:15 AM","9:25 AM","9:35 AM"],["11:20 AM","11:30 AM","11:40 AM"],["2:45 PM","3:00 PM","3:10 PM"],["4:50 PM","5:00 PM","5:10 PM"]]
  },
  REVERSE:{
@@ -23,6 +23,21 @@ const SIXTY_ONE_K_TIMETABLE={
   times:[["7:55 AM","8:10 AM","8:25 AM","8:35 AM"],["9:55 AM","10:10 AM","10:25 AM","10:35 AM"],["12:20 PM","12:35 PM","12:45 PM","1:00 PM"],["3:30 PM","3:40 PM","3:55 PM","3:05 PM"],["5:30 PM","5:40 PM","5:55 PM","6:05 PM"]]
  }
 } as const;
+function timetableProgressMinutes(routeId:string,direction:"FORWARD"|"REVERSE",departureTime:string,orderedStopNames:string[],progress:number){
+ if(routeId!=="61K")return null;
+ const chart=SIXTY_ONE_K_TIMETABLE[direction],departure=clockMinutes(departureTime);
+ if(departure===null)return null;
+ const row=chart.times.find(item=>clockMinutes(item[0])===departure);
+ if(!row)return null;
+ const aliases=(name:string)=>{const n=normalizeStopName(name);return n==="lalbagh"||n==="lalbagh ksrtc bus stand"?"ksrtc":n==="nantoor"?"nanthoor":n;};
+ const anchors=chart.stops.map((name,index)=>({index:orderedStopNames.findIndex(value=>aliases(value)===aliases(name)),minutes:clockMinutes(row[index])})).filter(item=>item.index>=0&&item.minutes!==null) as {index:number;minutes:number}[];
+ if(anchors.length<2)return null;
+ const position=Math.max(0,Math.min(1,progress))*Math.max(1,orderedStopNames.length-1);
+ const before=[...anchors].filter(item=>item.index<=position).sort((a,b)=>b.index-a.index)[0]??anchors[0];
+ const after=[...anchors].filter(item=>item.index>=position).sort((a,b)=>a.index-b.index)[0]??anchors[anchors.length-1];
+ if(after.index===before.index)return before.minutes;
+ return Math.round(before.minutes+(after.minutes-before.minutes)*(position-before.index)/(after.index-before.index));
+}
 function timetableStopMinutes(routeId:string,direction:"FORWARD"|"REVERSE",departureTime:string,stopName:string,orderedStopNames:string[]){
  if(routeId!=="61K")return null;
  const chart=SIXTY_ONE_K_TIMETABLE[direction];
@@ -165,9 +180,17 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const chartDeparture=scheduledTrip?.departureTime??bus.departureTime;
   const chartMinutes=timetableStopMinutes(bus.routeId,direction,chartDeparture,nextStop,orderedStopNames);
   const scheduledStopMinutes=scheduledStop?clockMinutes(scheduledStop.time):chartMinutes;
+  const scheduledCurrentMinutes=timetableProgressMinutes(bus.routeId,direction,chartDeparture,orderedStopNames,travelProgress);
   const now=new Date(),nowMinutes=now.getHours()*60+now.getMinutes();
-  const scheduledDifference=scheduledStopMinutes===null?0:scheduledStopMinutes-nowMinutes;
-  const scheduledEta=scheduledDifference>0&&scheduledDifference<=180?scheduledDifference:0;
+  // GPS progress tells us where the bus actually is; the timetable tells us
+  // how much scheduled time remains from that point to the next stop.
+  // This is equivalent to adding the observed delay/early-running offset
+  // to the published arrival time, then subtracting the current clock time.
+  let scheduledEta=0;
+  if(scheduledStopMinutes!==null&&scheduledCurrentMinutes!==null){
+    const remaining=(scheduledStopMinutes-scheduledCurrentMinutes+1440)%1440;
+    if(remaining>0&&remaining<=180)scheduledEta=remaining;
+  }
   const eta=scheduledEta||liveEta||0;
   let status:BusSeed["status"]=bus.status==="STOPPED"?"STOPPED":"ON TIME";
   if(scheduledTrip){const departure=clockMinutes(scheduledTrip.departureTime),arrival=clockMinutes(scheduledTrip.arrivalTime);if(departure!==null&&arrival!==null){const planned=(arrival-departure+1440)%1440,elapsed=(new Date().getHours()*60+new Date().getMinutes())-departure;if(planned>0&&elapsed>5&&travelProgress<Math.min(1,elapsed/planned)-0.12)status="DELAYED";}}
