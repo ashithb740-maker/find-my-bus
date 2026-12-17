@@ -1,12 +1,15 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React,{createContext,useCallback,useContext,useEffect,useMemo,useState} from "react";
+import {Platform} from "react-native";
+import {driverApi} from "./driver-auth";
 import {advanceBus,hydrateBus,routeStopIds,STOPS,type LiveBus,type BusSeed,type Route,type Trip} from "./transport-data";
 import { projectGpsToRoute, distanceBetweenGpsPoints } from "./route-gps";
 type Alert={id:string;busId:string;stopName:string;threshold:number;enabled:boolean};
-type AppStateValue={buses:LiveBus[];routes:Route[];trips:Trip[];savedBuses:string[];savedRoutes:string[];savedStops:string[];alerts:Alert[];isOffline:boolean;demoLocation:boolean;toggleSaved:(kind:"bus"|"route"|"stop",id:string)=>void;addAlert:(busId:string,stopName:string)=>void;removeAlert:(id:string)=>void;setOffline:(v:boolean)=>void;setDemoLocation:(v:boolean)=>void;addRoute:(x:{id:string;label:string;origin:string;destination:string;stopNames:string[]})=>void;updateRoute:(id:string,x:{origin:string;destination:string;stopNames:string[];routePath?:{latitude:number;longitude:number}[];routeStops?:{name:string;latitude:number;longitude:number}[]})=>void;removeRoute:(id:string)=>void;addTrip:(x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number})=>void;updateTrip:(id:string,x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number})=>void;removeTrip:(id:string)=>void;removeBus:(id:string)=>void;updateBusTelemetry:(id:string,p:{latitude:number;longitude:number;speed:number;heading:number;gpsUpdatedAt?:number})=>void};
+type AppStateValue={driverTripBusId:string|null;driverTripStatus:"READY"|"IN PROGRESS"|"PAUSED";driverGpsStatus:string;startDriverTrip:(busId:string)=>void;pauseDriverTrip:()=>void;endDriverTrip:()=>void;buses:LiveBus[];routes:Route[];trips:Trip[];savedBuses:string[];savedRoutes:string[];savedStops:string[];alerts:Alert[];isOffline:boolean;demoLocation:boolean;toggleSaved:(kind:"bus"|"route"|"stop",id:string)=>void;addAlert:(busId:string,stopName:string)=>void;removeAlert:(id:string)=>void;setOffline:(v:boolean)=>void;setDemoLocation:(v:boolean)=>void;addRoute:(x:{id:string;label:string;origin:string;destination:string;stopNames:string[]})=>void;updateRoute:(id:string,x:{origin:string;destination:string;stopNames:string[];routePath?:{latitude:number;longitude:number}[];routeStops?:{name:string;latitude:number;longitude:number}[]})=>void;removeRoute:(id:string)=>void;addTrip:(x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number})=>void;updateTrip:(id:string,x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number})=>void;removeTrip:(id:string)=>void;removeBus:(id:string)=>void;updateBusTelemetry:(id:string,p:{latitude:number;longitude:number;speed:number;heading:number;gpsUpdatedAt?:number})=>void};
 const C=createContext<AppStateValue|null>(null);const KEY="find-my-bus-local-state-v2";
 const API_BASE_URL=(process.env.EXPO_PUBLIC_API_BASE_URL||"https://find-my-bus-api-8yqn.onrender.com").replace(/\/$/,"");
 export function AppStateProvider({children}:{children:React.ReactNode}){
+ const [driverTripBusId,setDriverTripBusId]=useState<string|null>(null),[driverTripStatus,setDriverTripStatus]=useState<"READY"|"IN PROGRESS"|"PAUSED">("READY"),[driverGpsStatus,setDriverGpsStatus]=useState("OFF");
  const [buses,setBuses]=useState<LiveBus[]>([]),[routes,setRoutes]=useState<Route[]>([]),[trips,setTrips]=useState<Trip[]>([]),[savedBuses,setSavedBuses]=useState<string[]>([]),[savedRoutes,setSavedRoutes]=useState<string[]>([]),[savedStops,setSavedStops]=useState<string[]>([]),[alerts,setAlerts]=useState<Alert[]>([]),[isOffline,setOffline]=useState(false),[demoLocation,setDemoLocation]=useState(false),[hydrated,setHydrated]=useState(false),[remoteReady,setRemoteReady]=useState(false);
  useEffect(()=>{let active=true;const load=async()=>{let localHasData=false;try{const s=await AsyncStorage.getItem(KEY);if(s){const p=JSON.parse(s);localHasData=(p.routes?.length??0)>0||(p.trips?.length??0)>0||(p.buses?.length??0)>0;if(!active)return;setSavedBuses(p.savedBuses??[]);setSavedRoutes(p.savedRoutes??[]);setSavedStops(p.savedStops??[]);setAlerts(p.alerts??[]);setOffline(!!p.isOffline);setDemoLocation(false);setRoutes(p.routes??[]);setTrips(p.trips??[]);setBuses((p.buses??[]).map((b:BusSeed)=>hydrateBus(b)));}}catch{}finally{if(active)setHydrated(true);}try{const response=await fetch(`${API_BASE_URL}/api/transport`,{headers:{Accept:"application/json"}});if(response.ok){const remote=await response.json();if(active&&remote?.exists===true&&Array.isArray(remote.routes)&&Array.isArray(remote.trips)&&Array.isArray(remote.buses)){const remoteHasData=remote.routes.length>0||remote.trips.length>0||remote.buses.length>0;if(remoteHasData||!localHasData){setRoutes(remote.routes);setTrips(remote.trips);setBuses(remote.buses.map((b:BusSeed)=>hydrateBus(b)));}}}}catch{}finally{if(active)setRemoteReady(true);}};void load();return()=>{active=false;}},[]);
  // Demo movement is opt-in and must never simulate an Admin-scheduled bus trip. In particular, a passenger session must not animate a bus using fake coordinates while waiting for the driver GPS feed.\n useEffect(()=>{const t=setInterval(()=>{if(!isOffline&&demoLocation)setBuses(c=>c.map(bus=>bus.tripId?bus:advanceBus(bus)));},4000);return()=>clearInterval(t)},[isOffline,demoLocation]);
@@ -119,7 +122,49 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   }
   return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,status:detectedStatus,delayMinutes,gpsSource:"LIVE" as const,gpsUpdatedAt:p.gpsUpdatedAt??Date.now(),lastUpdated:Date.now()};
 })),[routes,trips]);
- const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
+ // GPS ownership lives at the application root, not inside the Driver screen.
+ // Navigating to Passenger therefore does not tear down the driver's location watcher.
+ useEffect(()=>{
+  if(!driverTripBusId||driverTripStatus!=="IN PROGRESS"){setDriverGpsStatus(driverTripStatus==="PAUSED"?"PAUSED":"OFF");return;}
+  let cancelled=false,stop=()=>{};
+  setDemoLocation(false);setDriverGpsStatus("REQUESTING");
+  const send=async(p:{latitude:number;longitude:number;speed?:number|null;heading?:number|null})=>{
+   if(cancelled)return;
+   const data={latitude:p.latitude,longitude:p.longitude,speed:Math.max(0,Math.round((p.speed??0)*3.6)),heading:Math.round(p.heading??0),gpsUpdatedAt:Date.now()};
+   updateBusTelemetry(driverTripBusId,data);
+   try{await driverApi("/api/gps",{method:"POST",body:JSON.stringify({busId:driverTripBusId,...data})});if(!cancelled)setDriverGpsStatus("ACTIVE");}
+   catch{if(!cancelled)setDriverGpsStatus("ERROR");}
+  };
+  const start=async()=>{
+   if(Platform.OS==="web"){
+    if(!globalThis.navigator?.geolocation){setDriverGpsStatus("ERROR");return;}
+    const id=globalThis.navigator.geolocation.watchPosition(
+     p=>void send({latitude:p.coords.latitude,longitude:p.coords.longitude,speed:p.coords.speed,heading:p.coords.heading}),
+     ()=>{if(!cancelled)setDriverGpsStatus("ERROR");},
+     {enableHighAccuracy:true,maximumAge:1000,timeout:15000}
+    );
+    stop=()=>globalThis.navigator.geolocation.clearWatch(id);
+    return;
+   }
+   try{
+    const Location=await import("expo-location");
+    const permission=await Location.requestForegroundPermissionsAsync();
+    if(permission.status!=="granted"){if(!cancelled)setDriverGpsStatus("ERROR");return;}
+    const subscription=await Location.watchPositionAsync(
+     {accuracy:Location.Accuracy.High,timeInterval:3000,distanceInterval:3},
+     p=>void send({latitude:p.coords.latitude,longitude:p.coords.longitude,speed:p.coords.speed,heading:p.coords.heading})
+    );
+    if(cancelled)subscription.remove();else stop=()=>subscription.remove();
+   }catch{if(!cancelled)setDriverGpsStatus("ERROR");}
+  };
+  void start();
+  return()=>{cancelled=true;stop();};
+ },[driverTripBusId,driverTripStatus,updateBusTelemetry]);
+ const startDriverTrip=useCallback((busId:string)=>{setDriverTripBusId(busId);setDriverTripStatus("IN PROGRESS");setDemoLocation(false);},[]);
+ const pauseDriverTrip=useCallback(()=>setDriverTripStatus("PAUSED"),[]);
+ const endDriverTrip=useCallback(()=>{setDriverTripStatus("READY");setDriverTripBusId(null);setDriverGpsStatus("OFF");},[]);
+
+ const value=useMemo<AppStateValue>(()=>({driverTripBusId,driverTripStatus,driverGpsStatus,startDriverTrip,pauseDriverTrip,endDriverTrip,buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
  addAlert:(busId,stopName)=>setAlerts(c=>c.some(x=>x.busId===busId&&x.stopName===stopName)?c:[...c,{id:`${busId}-${stopName}`,busId,stopName,threshold:5,enabled:true}]),
  removeAlert:id=>setAlerts(c=>c.filter(x=>x.id!==id)),setOffline,setDemoLocation,
@@ -129,7 +174,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
  addTrip:x=>{const r=routes.find(a=>a.id===x.routeId);if(!r)return;const id=`${r.id}-${x.direction}-${Date.now()}`,from=x.direction==="FORWARD"?r.origin:r.destination,to=x.direction==="FORWARD"?r.destination:r.origin,t:Trip={id,routeId:r.id,busId:x.busId.trim().toUpperCase(),direction:x.direction,fromStop:from,toStop:to,departureTime:x.departureTime.trim(),arrivalTime:x.arrivalTime.trim(),breakMinutes:x.breakMinutes};setTrips(c=>[...c,t]);setBuses(c=>c.some(b=>b.id===t.busId)?c:[...c,hydrateBus({id:t.busId,routeId:r.id,vehicle:t.busId,routeName:r.label,stopNames:r.stopNames,direction:t.direction,tripId:t.id,departureTime:t.departureTime,lastTripTime:t.arrivalTime,progress:.05,status:"ON TIME"})]);},
  updateTrip:(id,x)=>{const r=routes.find(a=>a.id===x.routeId);if(!r)return;const from=x.direction==="FORWARD"?r.origin:r.destination,to=x.direction==="FORWARD"?r.destination:r.origin;const normalizedBusId=x.busId.trim().toUpperCase();setTrips(c=>c.map(t=>t.id===id?{...t,routeId:r.id,busId:normalizedBusId,direction:x.direction,fromStop:from,toStop:to,departureTime:x.departureTime.trim(),arrivalTime:x.arrivalTime.trim(),breakMinutes:x.breakMinutes}:t));setBuses(c=>{const existing=c.find(b=>b.tripId===id);if(!existing)return [...c,hydrateBus({id:normalizedBusId,routeId:r.id,vehicle:normalizedBusId,routeName:r.label,stopNames:r.stopNames,direction:x.direction,tripId:id,departureTime:x.departureTime.trim(),lastTripTime:x.arrivalTime.trim(),progress:0,status:"ON TIME"})];return c.map(b=>b.tripId===id?hydrateBus({...b,id:normalizedBusId,vehicle:normalizedBusId,routeId:r.id,routeName:r.label,stopNames:r.stopNames,direction:x.direction,departureTime:x.departureTime.trim(),lastTripTime:x.arrivalTime.trim()}):b);});},
  removeTrip:id=>{setTrips(c=>c.filter(t=>t.id!==id));setBuses(c=>c.filter(b=>b.tripId!==id));},
- removeBus:id=>{setBuses(c=>c.filter(b=>b.id!==id));setTrips(c=>c.filter(t=>t.busId!==id));},updateBusTelemetry}),[buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,updateBusTelemetry]);
+ removeBus:id=>{setBuses(c=>c.filter(b=>b.id!==id));setTrips(c=>c.filter(t=>t.busId!==id));},updateBusTelemetry}),[driverTripBusId,driverTripStatus,driverGpsStatus,startDriverTrip,pauseDriverTrip,endDriverTrip,buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,updateBusTelemetry]);
  return <C.Provider value={value}>{children}</C.Provider>;
 }
 export function useAppState(){const v=useContext(C);if(!v)throw new Error("useAppState must be used inside AppStateProvider");return v;}
