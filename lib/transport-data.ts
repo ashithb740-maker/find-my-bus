@@ -19,6 +19,7 @@ export type LiveBus = BusSeed & {
   eta: number; speed: number; heading: number; lastUpdated: number; delayMinutes?: number;
   /** Canonical progress from route origin to destination, independent of travel direction. */
   gpsProgress?: number; directionCandidate?: "FORWARD" | "REVERSE"; directionVotes?: number;
+  gpsSource?: "LIVE"; gpsUpdatedAt?: number;
 };
 export const DEMO_CENTER = { latitude: 12.9102, longitude: 74.8465 };
 export const STOPS: Stop[] = [
@@ -82,7 +83,7 @@ export function hydrateBus(seed:BusSeed,now=Date.now()):LiveBus{
   const speed=seed.status==="STOPPED"?0:seed.status==="DELAYED"?26:34;
   return {...seed,latitude,longitude,currentStop:currentName,nextStop:nextName,eta,speed,heading,lastUpdated:now};
 }
-export function advanceBus(bus:LiveBus,seconds=4){const increment=bus.status==="STOPPED"?0:bus.status==="DELAYED"?seconds/3600:seconds/2800;return hydrateBus({...bus,progress:(bus.progress+increment)%1},Date.now());}
+export function advanceBus(bus:LiveBus,seconds=4){if(bus.gpsSource==="LIVE")return bus;const increment=bus.status==="STOPPED"?0:bus.status==="DELAYED"?seconds/3600:seconds/2800;return hydrateBus({...bus,progress:(bus.progress+increment)%1},Date.now());}
 export function progressFromCoordinates(stopNames:string[]|undefined,latitude:number,longitude:number){
   const stops=(stopNames??[]).map(stopCoordinates);if(stops.length<2)return 0;let best=Number.POSITIVE_INFINITY;let bestProgress=0;
   for(let i=0;i<stops.length-1;i++){const a=stops[i],b=stops[i+1],dx=b.longitude-a.longitude,dy=b.latitude-a.latitude,len=dx*dx+dy*dy||1;
