@@ -82,10 +82,10 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
       calculatedEta=Math.max(1,Math.round((end-start)*remainingFraction));
     }
   }
-  // Compare observed route progress with the progress expected from the scheduled trip clock.
-  let delayMinutes = bus.delayMinutes ?? 0;
+  // Only report delay while a scheduled trip is active and GPS is genuinely fresh.
+  let delayMinutes: number | undefined;
   let detectedStatus = bus.status;
-  if (activeTrip) {
+  if (activeTrip && bus.gpsProgress !== undefined && Date.now() - bus.lastUpdated <= 120000) {
     const toMinutes = (value:string) => {
       const match = value.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
       if (!match) return null;
@@ -99,17 +99,16 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     if (scheduledStart !== null && scheduledEnd !== null && scheduledEnd > scheduledStart) {
       const now = new Date();
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
-      const elapsed = Math.max(0, currentMinutes - scheduledStart);
-      if (currentMinutes < scheduledStart) {
-        delayMinutes = 0;
-      } else {
+      // A trip is not considered active before departure or after its scheduled arrival.
+      if (currentMinutes >= scheduledStart && currentMinutes <= scheduledEnd + 15) {
+        const elapsed = currentMinutes - scheduledStart;
         const scheduledElapsedAtObservedProgress = (scheduledEnd - scheduledStart) * travelProgress;
         delayMinutes = Math.round(elapsed - scheduledElapsedAtObservedProgress);
+        if (bus.status !== "STOPPED") detectedStatus = delayMinutes > 2 ? "DELAYED" : "ON TIME";
       }
-      if (bus.status !== "STOPPED") detectedStatus = delayMinutes > 2 ? "DELAYED" : "ON TIME";
     }
   }
-  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,status:detectedStatus,delayMinutes,lastUpdated:Date.now()};
+  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,status:detectedStatus,delayMinutes,lastUpdated:bus.lastUpdated};
 })),[routes,trips]);
  const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
