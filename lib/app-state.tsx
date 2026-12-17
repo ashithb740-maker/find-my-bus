@@ -84,9 +84,51 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const currentStop=nearestIndex>=0?travelStops[nearestIndex].name:(travelStops[segment]?.name??bus.currentStop);
   const nextStop=nearestIndex>=0?travelStops[Math.min(nearestIndex+1,travelStops.length-1)].name:(travelStops[Math.min(segment+1,travelStops.length-1)]?.name??currentStop);
   const targetStop=travelStops[Math.min(segment+1,travelStops.length-1)];
-  const targetDistanceKm=targetStop?Math.hypot((targetStop.latitude-p.latitude)*111.32,(targetStop.longitude-p.longitude)*111.32*Math.cos(p.latitude*Math.PI/180)):0;
-  const eta=p.speed>=2?Math.max(1,Math.round(targetDistanceKm/p.speed*60)):0;
   const scheduledTrip=trips.find(t=>t.id===bus.tripId)??trips.find(t=>t.busId===bus.id&&t.routeId===bus.routeId&&t.direction===direction);
+  // Estimate distance along the configured route geometry, not a straight line through buildings.
+  const routePath=(route?.routePath?.length??0)>=2
+    ? route!.routePath!.filter(point=>Number.isFinite(Number(point.latitude))&&Number.isFinite(Number(point.longitude))).map(point=>({latitude:Number(point.latitude),longitude:Number(point.longitude)}))
+    : travelStops.map(stop=>({latitude:stop.latitude,longitude:stop.longitude}));
+  const travelPath=direction==="REVERSE"?[...routePath].reverse():routePath;
+  const metres=(a:{latitude:number;longitude:number},b:{latitude:number;longitude:number})=>{
+    const rad=Math.PI/180, x=(b.longitude-a.longitude)*rad*Math.cos((a.latitude+b.latitude)*rad/2), y=(b.latitude-a.latitude)*rad;
+    return Math.hypot(x,y)*6371000;
+  };
+  let routeDistanceMetres=targetStop?metres(p,targetStop):0;
+  if(targetStop&&travelPath.length>=2){
+    let nearestSegment=0,nearestT=0,nearestDistance=Infinity;
+    for(let i=0;i<travelPath.length-1;i++){
+      const a=travelPath[i],b=travelPath[i+1],latScale=111320,lonScale=111320*Math.cos(p.latitude*Math.PI/180);
+      const ax=(a.longitude-p.longitude)*lonScale,ay=(a.latitude-p.latitude)*latScale,bx=(b.longitude-p.longitude)*lonScale,by=(b.latitude-p.latitude)*latScale;
+      const dx=bx-ax,dy=by-ay,t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/(dx*dx+dy*dy||1)));
+      const projected={latitude:p.latitude+(ay+t*dy)/latScale,longitude:p.longitude+(ax+t*dx)/lonScale};
+      const d=metres(p,projected);
+      if(d<nearestDistance){nearestDistance=d;nearestSegment=i;nearestT=t;}
+    }
+    let targetIndex=0,targetVertexDistance=Infinity;
+    for(let i=0;i<travelPath.length;i++){const d=metres(targetStop,travelPath[i]);if(d<targetVertexDistance){targetVertexDistance=d;targetIndex=i;}}
+    if(targetIndex>=nearestSegment+1){
+      const a=travelPath[nearestSegment],b=travelPath[nearestSegment+1];
+      const projected={latitude:a.latitude+(b.latitude-a.latitude)*nearestT,longitude:a.longitude+(b.longitude-a.longitude)*nearestT};
+      routeDistanceMetres=metres(projected,b);
+      for(let i=nearestSegment+1;i<targetIndex;i++)routeDistanceMetres+=metres(travelPath[i],travelPath[i+1]);
+      routeDistanceMetres+=metres(travelPath[targetIndex],targetStop);
+    }else{
+      // If the drawn polyline is incomplete or ordered differently, avoid a false long-way estimate.
+      routeDistanceMetres=metres(p,targetStop)*1.25;
+    }
+  }
+  // GPS speed can briefly drop to zero at signals. Reuse a recent moving speed for a short interval.
+  const recentSpeed=Date.now()-(bus.lastUpdated??0)<20000&&bus.speed>=2?bus.speed:0;
+  const speedForEta=p.speed>=2?p.speed:recentSpeed;
+  const liveEta=speedForEta>=2?Math.max(1,Math.round((routeDistanceMetres/1000)/speedForEta*60)):0;
+  // When stopped, use the trip's published timing for this exact next stop if it is still ahead.
+  const scheduledStop=scheduledTrip?.stopTimes?.find(item=>normalizeStopName(item.stopName)===normalizeStopName(nextStop));
+  const scheduledStopMinutes=scheduledStop?clockMinutes(scheduledStop.time):null;
+  const now=new Date(),nowMinutes=now.getHours()*60+now.getMinutes();
+  let scheduledEta=0;
+  if(scheduledStopMinutes!==null){const difference=(scheduledStopMinutes-nowMinutes+1440)%1440;if(difference>0&&difference<=180)scheduledEta=difference;}
+  const eta=liveEta||scheduledEta||0;
   let status:BusSeed["status"]=bus.status==="STOPPED"?"STOPPED":"ON TIME";
   if(scheduledTrip){const departure=clockMinutes(scheduledTrip.departureTime),arrival=clockMinutes(scheduledTrip.arrivalTime);if(departure!==null&&arrival!==null){const planned=(arrival-departure+1440)%1440,elapsed=(new Date().getHours()*60+new Date().getMinutes())-departure;if(planned>0&&elapsed>5&&travelProgress<Math.min(1,elapsed/planned)-0.12)status="DELAYED";}}
   return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??Date.now(),gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,status};
