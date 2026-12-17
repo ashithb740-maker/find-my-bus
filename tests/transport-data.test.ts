@@ -54,3 +54,34 @@ describe("Find My Bus transport data", () => {
     expect(progress).toBeCloseTo(0.2, 1);
   });
 });
+
+describe("GPS route projection", () => {
+  it("snaps GPS drift onto the configured road geometry", async () => {
+    const { projectGpsToRoute } = await import("../lib/route-gps");
+    const path = [
+      { latitude: 12.8800, longitude: 74.8500 },
+      { latitude: 12.8810, longitude: 74.8500 },
+    ];
+    const projected = projectGpsToRoute(
+      { latitude: 12.8805, longitude: 74.8503 },
+      path,
+      120,
+    );
+    expect(projected).not.toBeNull();
+    expect(projected!.longitude).toBeCloseTo(74.8500, 4);
+    expect(projected!.latitude).toBeCloseTo(12.8805, 4);
+  });
+
+  it("rejects a GPS spike far away from the configured route", async () => {
+    const { projectGpsToRoute } = await import("../lib/route-gps");
+    const path = [
+      { latitude: 12.8800, longitude: 74.8500 },
+      { latitude: 12.8810, longitude: 74.8500 },
+    ];
+    expect(projectGpsToRoute(
+      { latitude: 12.9000, longitude: 74.8700 },
+      path,
+      120,
+    )).toBeNull();
+  });
+});
