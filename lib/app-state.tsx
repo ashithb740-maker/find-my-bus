@@ -59,7 +59,30 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const nextStop=travelStops[Math.min(segment+1,travelStops.length-1)]?.name??currentStop;
   const remainingStops=Math.max(0,travelStops.length-1-Math.floor(scaled));
   const eta=Math.max(1,Math.round(remainingStops*4+Math.max(0,1-(scaled%1))*3));
-  return {...bus,...p,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,lastUpdated:Date.now()};
+  // Snap the public marker to the closest point on the configured route. Never publish an off-route raw GPS fix.
+  let displayLatitude=p.latitude,displayLongitude=p.longitude;
+  if(stops.length>=2){
+    const a=stops[bestIndex],b=stops[bestIndex+1];
+    const latScale=111320,lonScale=111320*Math.cos(p.latitude*Math.PI/180);
+    const ax=(a.longitude-p.longitude)*lonScale,ay=(a.latitude-p.latitude)*latScale;
+    const bx=(b.longitude-p.longitude)*lonScale,by=(b.latitude-p.latitude)*latScale;
+    const dx=bx-ax,dy=by-ay,len=dx*dx+dy*dy||1;
+    const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/len));
+    displayLatitude=a.latitude+(b.latitude-a.latitude)*t;
+    displayLongitude=a.longitude+(b.longitude-a.longitude)*t;
+  }
+  // Estimate remaining time from the active scheduled trip's timetable, adjusted by observed GPS progress.
+  let eta=Math.max(1,Math.round(remainingStops*4+Math.max(0,1-(scaled%1))*3));
+  const activeTrip=trips.find(t=>t.id===bus.tripId)||trips.find(t=>t.routeId===bus.routeId&&t.busId===bus.id&&t.direction===direction);
+  if(activeTrip){
+    const toMinutes=(value:string)=>{const m=value.trim().match(/^(\\d{1,2}):(\\d{2})(?:\\s*(AM|PM))?$/i);if(!m)return null;let h=Number(m[1]),min=Number(m[2]);if(m[3]){const ap=m[3].toUpperCase();h=h%12+(ap==="PM"?12:0);}return h*60+min;};
+    const start=toMinutes(activeTrip.departureTime),end=toMinutes(activeTrip.arrivalTime);
+    if(start!==null&&end!==null&&end>start){
+      const remainingFraction=Math.max(0,1-travelProgress);
+      eta=Math.max(1,Math.round((end-start)*remainingFraction));
+    }
+  }
+  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,lastUpdated:Date.now()};
 })),[routes]);
  const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
