@@ -48,16 +48,18 @@ function getRouteStops(route: any): StopPoint[] {
   const saved = Array.isArray(route?.routeStops) ? route.routeStops.filter((s: any) =>
     typeof s?.name === "string" && Number.isFinite(Number(s.latitude)) && Number.isFinite(Number(s.longitude))
   ).map((s: any) => ({ name: s.name.replace(/Padil Junction/gi, "Padil"), latitude: Number(s.latitude), longitude: Number(s.longitude) })) : [];
-  if (saved.length >= 2) return saved;
-  if (String(route?.id).toUpperCase() === "61K") return canonical61K;
-  return [];
+  // Never substitute approximate hard-coded stop coordinates: they can move the
+  // public marker to the wrong part of town. Only administrator-configured stops
+  // are valid for privacy snapping.
+  return saved.length >= 2 ? saved : [];
 }
 function protectLocation(raw: Point, route: any, speed: number, heading: number, busId: string): PublicGps | null {
   const stops = getRouteStops(route);
   if (stops.length < 2) return null;
-  const path: Point[] = Array.isArray(route?.routePath) && route.routePath.length >= 2
+  const path: Point[] = Array.isArray(route?.routePath)
     ? route.routePath.filter((p: any) => Number.isFinite(Number(p.latitude)) && Number.isFinite(Number(p.longitude))).map((p: any) => ({ latitude: Number(p.latitude), longitude: Number(p.longitude) }))
-    : stops;
+    : [];
+  if (path.length < 2) return null;
   let closest = { point: stops[0] as Point, distance: Infinity };
   for (let i = 0; i < path.length - 1; i++) {
     const projected = projectToSegment(raw, path[i], path[i + 1]);
