@@ -82,7 +82,30 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
       calculatedEta=Math.max(1,Math.round((end-start)*remainingFraction));
     }
   }
-  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,lastUpdated:Date.now()};
+  // Compare observed route progress with the progress expected from the scheduled trip clock.
+  let delayMinutes = bus.delayMinutes ?? 0;
+  let detectedStatus = bus.status;
+  if (activeTrip) {
+    const toMinutes = (value:string) => {
+      const match = value.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+      if (!match) return null;
+      let hours = Number(match[1]), minutes = Number(match[2]);
+      if (match[3]) hours = hours % 12 + (match[3].toUpperCase() === "PM" ? 12 : 0);
+      if (hours > 23 || minutes > 59) return null;
+      return hours * 60 + minutes;
+    };
+    const scheduledStart = toMinutes(activeTrip.departureTime);
+    const scheduledEnd = toMinutes(activeTrip.arrivalTime);
+    if (scheduledStart !== null && scheduledEnd !== null && scheduledEnd > scheduledStart) {
+      const now = new Date();
+      const currentMinutes = now.getHours() * 60 + now.getMinutes();
+      const elapsed = Math.max(0, currentMinutes - scheduledStart);
+      const scheduledElapsedAtObservedProgress = (scheduledEnd - scheduledStart) * travelProgress;
+      delayMinutes = Math.round(elapsed - scheduledElapsedAtObservedProgress);
+      if (bus.status !== "STOPPED") detectedStatus = delayMinutes > 2 ? "DELAYED" : "ON TIME";
+    }
+  }
+  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,status:detectedStatus,delayMinutes,lastUpdated:Date.now()};
 })),[routes,trips]);
  const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
