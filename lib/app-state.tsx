@@ -72,17 +72,17 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     displayLongitude=a.longitude+(b.longitude-a.longitude)*t;
   }
   // Estimate remaining time from the active scheduled trip's timetable, adjusted by observed GPS progress.
-  let eta=Math.max(1,Math.round(remainingStops*4+Math.max(0,1-(scaled%1))*3));
+  let calculatedEta=eta;
   const activeTrip=trips.find(t=>t.id===bus.tripId)||trips.find(t=>t.routeId===bus.routeId&&t.busId===bus.id&&t.direction===direction);
   if(activeTrip){
     const toMinutes=(value:string)=>{const m=value.trim().match(/^(\\d{1,2}):(\\d{2})(?:\\s*(AM|PM))?$/i);if(!m)return null;let h=Number(m[1]),min=Number(m[2]);if(m[3]){const ap=m[3].toUpperCase();h=h%12+(ap==="PM"?12:0);}return h*60+min;};
     const start=toMinutes(activeTrip.departureTime),end=toMinutes(activeTrip.arrivalTime);
     if(start!==null&&end!==null&&end>start){
       const remainingFraction=Math.max(0,1-travelProgress);
-      eta=Math.max(1,Math.round((end-start)*remainingFraction));
+      calculatedEta=Math.max(1,Math.round((end-start)*remainingFraction));
     }
   }
-  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,lastUpdated:Date.now()};
+  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,lastUpdated:Date.now()};
 })),[routes,trips]);
  const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
