@@ -20,7 +20,7 @@ const SIXTY_ONE_K_TIMETABLE={
  },
  REVERSE:{
   stops:["Padil","Pumpwell","Nanthoor","Lalbagh"],
-  times:[["7:55 AM","8:10 AM","8:25 AM","8:35 AM"],["9:55 AM","10:10 AM","10:25 AM","10:35 AM"],["12:20 PM","12:35 PM","12:45 PM","1:00 PM"],["3:30 PM","3:40 PM","3:55 PM","4:05 PM"],["5:30 PM","5:40 PM","5:55 PM","6:05 PM"]]
+  times:[["7:55 AM","8:10 AM","8:25 AM","8:35 AM"],["9:55 AM","10:10 AM","10:25 AM","10:35 AM"],["12:20 PM","12:35 PM","12:45 PM","1:00 PM"],["3:30 PM","3:40 PM","3:55 PM","3:05 PM"],["5:30 PM","5:40 PM","5:55 PM","6:05 PM"]]
  }
 } as const;
 function timetableStopMinutes(routeId:string,direction:"FORWARD"|"REVERSE",departureTime:string,stopName:string,orderedStopNames:string[]){
@@ -162,7 +162,8 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   // published checkpoints. Live route-speed ETA is a fallback when no chart time exists.
   const scheduledStop=scheduledTrip?.stopTimes?.find(item=>normalizeStopName(item.stopName)===normalizeStopName(nextStop));
   const orderedStopNames=travelStops.map(stop=>stop.name);
-  const chartMinutes=scheduledTrip?timetableStopMinutes(bus.routeId,direction,scheduledTrip.departureTime,nextStop,orderedStopNames):null;
+  const chartDeparture=scheduledTrip?.departureTime??bus.departureTime;
+  const chartMinutes=timetableStopMinutes(bus.routeId,direction,chartDeparture,nextStop,orderedStopNames);
   const scheduledStopMinutes=scheduledStop?clockMinutes(scheduledStop.time):chartMinutes;
   const now=new Date(),nowMinutes=now.getHours()*60+now.getMinutes();
   const scheduledDifference=scheduledStopMinutes===null?0:scheduledStopMinutes-nowMinutes;
