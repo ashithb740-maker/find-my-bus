@@ -24,7 +24,7 @@ async function publishLocation(session: GpsSession, coords: LocationPayload) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error("Could not send bus location to the live tracking service.");
+  if (!response.ok) { let message = "Could not send bus location to the live tracking service."; try { const result = await response.json(); if (typeof result?.error === "string") message = result.error; } catch {} throw new Error(message); }
 }
 
 // Task registration must happen at module scope so Android can invoke it while the UI is closed.
@@ -61,18 +61,47 @@ export async function startDriverLocationTracking(busId: string, heading: number
   if (Platform.OS === "web") {
     if (!globalThis.navigator?.geolocation) throw new Error("This browser does not support location sharing.");
     if (webWatchId !== null) globalThis.navigator.geolocation.clearWatch(webWatchId);
-    webWatchId = globalThis.navigator.geolocation.watchPosition(
-      (position) => {
-        void publishLocation(session, {
-          latitude: position.coords.latitude,
-          longitude: position.coords.longitude,
-          speed: position.coords.speed,
-          heading: position.coords.heading,
-        }).catch(() => undefined);
-      },
-      (error) => console.warn("Driver GPS error:", error.message),
-      { enableHighAccuracy: true, maximumAge: 3000, timeout: 15000 },
-    );
+    await new Promise<void>((resolve, reject) => {
+      let firstFix = true;
+      let settled = false;
+      const watchId = globalThis.navigator.geolocation.watchPosition(
+        async (position) => {
+          try {
+            await publishLocation(session, {
+              latitude: position.coords.latitude,
+              longitude: position.coords.longitude,
+              speed: position.coords.speed,
+              heading: position.coords.heading,
+            });
+            if (firstFix && !settled) { settled = true; firstFix = false; resolve(); }
+          } catch (error) {
+            if (firstFix && !settled) {
+              settled = true;
+              globalThis.navigator.geolocation.clearWatch(watchId);
+              webWatchId = null;
+              reject(error instanceof Error ? error : new Error("Unable to publish GPS location."));
+            }
+          }
+          firstFix = false;
+        },
+        (error) => {
+          if (!settled) {
+            settled = true;
+            globalThis.navigator.geolocation.clearWatch(watchId);
+            webWatchId = null;
+            reject(new Error(error.code === 1
+              ? "Location permission is blocked. Allow location access for this website in browser settings."
+              : error.code === 2
+                ? "Your phone could not determine its location. Turn on GPS and try again."
+                : "GPS request timed out. Move to an open area and try again."));
+          } else {
+            console.warn("Driver GPS error:", error.message);
+          }
+        },
+        { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
+      );
+      webWatchId = watchId;
+    });
     return;
   }
 
