@@ -118,10 +118,15 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
       routeDistanceMetres=metres(p,targetStop)*1.25;
     }
   }
-  // GPS speed can briefly drop to zero at signals. Reuse a recent moving speed for a short interval.
-  const recentSpeed=Date.now()-(bus.lastUpdated??0)<20000&&bus.speed>=2?bus.speed:0;
-  const speedForEta=p.speed>=2?p.speed:recentSpeed;
-  const liveEta=speedForEta>=2?Math.max(1,Math.round((routeDistanceMetres/1000)/speedForEta*60)):0;
+  // Smooth GPS speed to avoid ETA jumping at traffic signals, while expiring
+  // the moving-speed estimate after 90 seconds of confirmed standstill.
+  const nowMs=Date.now();
+  const movingSpeed=p.speed>=2?Math.max(0,p.speed):0;
+  const etaSpeed=movingSpeed>=2
+    ? (bus.etaSpeed&&bus.lastMovingAt&&nowMs-bus.lastMovingAt<90000 ? bus.etaSpeed*0.65+movingSpeed*0.35 : movingSpeed)
+    : (bus.etaSpeed&&bus.lastMovingAt&&nowMs-bus.lastMovingAt<90000 ? bus.etaSpeed : 0);
+  const lastMovingAt=movingSpeed>=2?nowMs:bus.lastMovingAt;
+  const liveEta=etaSpeed>=2?Math.max(1,Math.round((routeDistanceMetres/1000)/etaSpeed*60)):0;
   // When stopped, use the trip's published timing for this exact next stop if it is still ahead.
   const scheduledStop=scheduledTrip?.stopTimes?.find(item=>normalizeStopName(item.stopName)===normalizeStopName(nextStop));
   const scheduledStopMinutes=scheduledStop?clockMinutes(scheduledStop.time):null;
@@ -131,7 +136,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const eta=liveEta||scheduledEta||0;
   let status:BusSeed["status"]=bus.status==="STOPPED"?"STOPPED":"ON TIME";
   if(scheduledTrip){const departure=clockMinutes(scheduledTrip.departureTime),arrival=clockMinutes(scheduledTrip.arrivalTime);if(departure!==null&&arrival!==null){const planned=(arrival-departure+1440)%1440,elapsed=(new Date().getHours()*60+new Date().getMinutes())-departure;if(planned>0&&elapsed>5&&travelProgress<Math.min(1,elapsed/planned)-0.12)status="DELAYED";}}
-  return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??Date.now(),gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,status};
+  return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??nowMs,gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,etaSpeed,lastMovingAt,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,status};
 })),[routes,trips]);
 useEffect(()=>{if(!busIdsKey)return;let active=true;const refresh=async()=>{await Promise.all(busIdsKey.split("|").map(async id=>{try{const response=await fetch(`${GPS_API_BASE_URL}/api/gps?busId=${encodeURIComponent(id)}`,{cache:"no-store"});if(!response.ok)return;const gps=await response.json();if(active&&Number.isFinite(gps.latitude)&&Number.isFinite(gps.longitude))updateBusTelemetry(id,{latitude:gps.latitude,longitude:gps.longitude,speed:Number(gps.speed)||0,heading:Number(gps.heading)||0,updatedAt:Number(gps.updatedAt)||Date.now(),offRoute:!!gps.offRoute,nearestStop:gps.nearestStop??null});}catch{}}));};void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>{active=false;clearInterval(timer);};},[busIdsKey,updateBusTelemetry]);
 
