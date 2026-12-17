@@ -192,9 +192,16 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     if(remaining>0&&remaining<=180)scheduledEta=remaining;
   }
   const eta=scheduledEta||liveEta||0;
-  let status:BusSeed["status"]=bus.status==="STOPPED"?"STOPPED":"ON TIME";
-  if(scheduledTrip){const departure=clockMinutes(scheduledTrip.departureTime),arrival=clockMinutes(scheduledTrip.arrivalTime);if(departure!==null&&arrival!==null){const planned=(arrival-departure+1440)%1440,elapsed=(new Date().getHours()*60+new Date().getMinutes())-departure;if(planned>0&&elapsed>5&&travelProgress<Math.min(1,elapsed/planned)-0.12)status="DELAYED";}}
-  return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??nowMs,gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,etaSpeed,lastMovingAt,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,status};
+  const scheduledProgressMinutes=timetableProgressMinutes(bus.routeId,direction,chartDeparture,orderedStopNames,travelProgress);
+  let delayMinutes=0;
+  if(scheduledProgressMinutes!==null){
+    let difference=nowMinutes-scheduledProgressMinutes;
+    if(difference>720)difference-=1440;
+    if(difference< -720)difference+=1440;
+    delayMinutes=Math.max(0,Math.round(difference));
+  }
+  let status:BusSeed["status"]=bus.status==="STOPPED"?"STOPPED":delayMinutes>=3?"DELAYED":"ON TIME";
+  return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??nowMs,gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,etaSpeed,lastMovingAt,delayMinutes,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,status};
 })),[routes,trips]);
 useEffect(()=>{if(!busIdsKey)return;let active=true;const refresh=async()=>{await Promise.all(busIdsKey.split("|").map(async id=>{try{const response=await fetch(`${GPS_API_BASE_URL}/api/gps?busId=${encodeURIComponent(id)}`,{cache:"no-store"});if(!response.ok)return;const gps=await response.json();if(active&&Number.isFinite(gps.latitude)&&Number.isFinite(gps.longitude))updateBusTelemetry(id,{latitude:gps.latitude,longitude:gps.longitude,speed:Number(gps.speed)||0,heading:Number(gps.heading)||0,updatedAt:Number(gps.updatedAt)||Date.now(),offRoute:!!gps.offRoute,nearestStop:gps.nearestStop??null});}catch{}}));};void refresh();const timer=setInterval(()=>void refresh(),5000);return()=>{active=false;clearInterval(timer);};},[busIdsKey,updateBusTelemetry]);
 
