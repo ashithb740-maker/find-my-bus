@@ -100,8 +100,12 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
       const now = new Date();
       const currentMinutes = now.getHours() * 60 + now.getMinutes();
       const elapsed = Math.max(0, currentMinutes - scheduledStart);
-      const scheduledElapsedAtObservedProgress = (scheduledEnd - scheduledStart) * travelProgress;
-      delayMinutes = Math.round(elapsed - scheduledElapsedAtObservedProgress);
+      if (currentMinutes < scheduledStart) {
+        delayMinutes = 0;
+      } else {
+        const scheduledElapsedAtObservedProgress = (scheduledEnd - scheduledStart) * travelProgress;
+        delayMinutes = Math.round(elapsed - scheduledElapsedAtObservedProgress);
+      }
       if (bus.status !== "STOPPED") detectedStatus = delayMinutes > 2 ? "DELAYED" : "ON TIME";
     }
   }
