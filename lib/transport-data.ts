@@ -19,6 +19,8 @@ export type LiveBus = BusSeed & {
   eta: number; speed: number; heading: number; lastUpdated: number; gpsLive?: boolean; nearestStop?: {name:string;distanceMetres:number;latitude:number;longitude:number}|null;
   /** Canonical progress from route origin to destination, independent of travel direction. */
   gpsProgress?: number; gpsOffRoute?: boolean; directionCandidate?: "FORWARD" | "REVERSE"; directionVotes?: number;
+  /** Smoothed moving speed and last movement timestamp for stable ETA at traffic signals. */
+  etaSpeed?: number; lastMovingAt?: number;
 };
 export const DEMO_CENTER = { latitude: 12.9102, longitude: 74.8465 };
 export const STOPS: Stop[] = [
