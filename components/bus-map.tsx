@@ -67,7 +67,35 @@ function WebMap({ buses, selectedBusId, onSelectBus, routeStopNames, routePath, 
  };
   const busMarkers=[];
  const markerById={};
- window.addEventListener('message',function(event){const msg=event.data;if(!msg||msg.type!=='find-my-bus-update')return;(msg.buses||[]).forEach(function(b){const marker=markerById[b.id];if(marker&&Number.isFinite(b.lat)&&Number.isFinite(b.lng)){marker.setLatLng([b.lat,b.lng]);}})});
+ const markerAnimations={};
+ function moveMarkerSmoothly(id,marker,target){
+   const previous=markerAnimations[id];
+   if(previous)cancelAnimationFrame(previous);
+   const start=marker.getLatLng();
+   const started=performance.now();
+   const duration=850;
+   function frame(now){
+     const t=Math.min(1,(now-started)/duration);
+     const eased=t<0.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+     marker.setLatLng([
+       start.lat+(target[0]-start.lat)*eased,
+       start.lng+(target[1]-start.lng)*eased
+     ]);
+     if(t<1)markerAnimations[id]=requestAnimationFrame(frame);
+     else delete markerAnimations[id];
+   }
+   markerAnimations[id]=requestAnimationFrame(frame);
+ }
+ window.addEventListener('message',function(event){
+   const msg=event.data;
+   if(!msg||msg.type!=='find-my-bus-update')return;
+   (msg.buses||[]).forEach(function(b){
+     const marker=markerById[b.id];
+     if(marker&&Number.isFinite(b.lat)&&Number.isFinite(b.lng)){
+       moveMarkerSmoothly(b.id,marker,[b.lat,b.lng]);
+     }
+   });
+ });
  const getBusIconSize=function(){
    const z=map.getZoom();
    // Keep the bus prominent when zoomed in and scale it down as the map zooms out.
