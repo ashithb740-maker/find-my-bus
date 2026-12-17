@@ -13,7 +13,7 @@ export default function HomeScreen() {
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const activeBuses = buses.filter((bus) => bus.status !== "STOPPED");
+  const activeBuses = buses.filter((bus) => bus.gpsLive && Date.now() - bus.lastUpdated < 45000);
   const search = () => {
     if (!query.trim()) { router.push("/search"); return; }
     router.push(`/search?q=${encodeURIComponent(query.trim())}`);

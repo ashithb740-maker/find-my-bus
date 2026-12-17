@@ -7,7 +7,7 @@ export type Route = {
 };
 export type Trip = {
   id: string; routeId: string; busId: string; direction: "FORWARD" | "REVERSE";
-  fromStop: string; toStop: string; departureTime: string; arrivalTime: string; breakMinutes?: number;
+  fromStop: string; toStop: string; departureTime: string; arrivalTime: string; breakMinutes?: number; stopTimes?: { stopName: string; time: string }[];
 };
 export type BusSeed = {
   id: string; routeId: string; vehicle: string; routeName?: string; stopNames?: string[];
@@ -16,9 +16,9 @@ export type BusSeed = {
 };
 export type LiveBus = BusSeed & {
   latitude: number; longitude: number; currentStop: string; nextStop: string;
-  eta: number; speed: number; heading: number; lastUpdated: number;
+  eta: number; speed: number; heading: number; lastUpdated: number; gpsLive?: boolean; nearestStop?: {name:string;distanceMetres:number;latitude:number;longitude:number}|null;
   /** Canonical progress from route origin to destination, independent of travel direction. */
-  gpsProgress?: number; directionCandidate?: "FORWARD" | "REVERSE"; directionVotes?: number;
+  gpsProgress?: number; gpsOffRoute?: boolean; directionCandidate?: "FORWARD" | "REVERSE"; directionVotes?: number;
 };
 export const DEMO_CENTER = { latitude: 12.9102, longitude: 74.8465 };
 export const STOPS: Stop[] = [
@@ -91,7 +91,7 @@ export function progressFromCoordinates(stopNames:string[]|undefined,latitude:nu
   }return Math.max(0,Math.min(0.999,bestProgress));
 }
 function normalizeStopName(value:string){
-  const name=value.trim().toLocaleLowerCase().normalize("NFKD").replace(/[\\u0300-\\u036f]/g,"").replace(/[.,()]/g," ").replace(/\\s+/g," ").trim();
+  const name=value.trim().toLocaleLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[.,()]/g," ").replace(/\s+/g," ").trim();
   const aliases:Record<string,string>={"subramanya":"subrahmanya","subrahmanya":"subrahmanya","subramanya temple":"subrahmanya","uppinangadi":"uppinangady","uppinangady":"uppinangady"};
   return aliases[name]??name;
 }
@@ -114,4 +114,20 @@ export function planJourney(routes:Route[],trips:Trip[],from:string,to:string){
     }).forEach(trip=>matches.push({route,trip,stopCount:count,journeyMinutes,fare}));
   }
   return matches.sort((x,y)=>x.trip.departureTime.localeCompare(y.trip.departureTime));
+}
+
+
+export function searchTransport(query:string,routes:Route[]=ROUTES,buses:LiveBus[]=BUS_SEEDS.map(hydrateBus),staticStops:Stop[]=STOPS){
+ const q=normalizeStopName(query);if(!q)return{buses:[] as LiveBus[],routes:[] as Route[],stops:[] as Stop[]};
+ const includes=(value:string|undefined)=>!!value&&normalizeStopName(value).includes(q);
+ const matchedBuses=buses.filter(bus=>[bus.id,bus.vehicle,bus.routeName,bus.routeId,...(bus.stopNames||[]),bus.currentStop,bus.nextStop].some(includes));
+ const matchedRoutes=routes.filter(route=>[route.id,route.label,route.origin,route.destination,...route.stopNames].some(includes));
+ const stopMap=new Map<string,Stop>();
+ for(const stop of staticStops)if(includes(stop.name)||includes(stop.area)||includes(stop.id))stopMap.set(stop.id,stop);
+ for(const route of routes)for(const stop of route.routeStops||[]){
+  if(!includes(stop.name))continue;
+  const id=slug(stop.name);
+  stopMap.set(id,{id,name:stop.name,area:route.label,latitude:Number(stop.latitude),longitude:Number(stop.longitude),facilities:[]});
+ }
+ return{buses:matchedBuses,routes:matchedRoutes,stops:[...stopMap.values()]};
 }

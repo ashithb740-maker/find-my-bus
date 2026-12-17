@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Appearance, View, useColorScheme as useSystemColorScheme } from "react-native";
 import { colorScheme as nativewindColorScheme, vars } from "nativewind";
 
@@ -14,6 +15,8 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const systemScheme = useSystemColorScheme() ?? "light";
   const [colorScheme, setColorSchemeState] = useState<ColorScheme>(systemScheme);
+  const [themeLoaded,setThemeLoaded]=useState(false);
+  useEffect(()=>{let active=true;AsyncStorage.getItem("find-my-bus-theme").then(value=>{if(active&&(value==="light"||value==="dark"))setColorSchemeState(value);}).catch(()=>{}).finally(()=>{if(active)setThemeLoaded(true);});return()=>{active=false;};},[]);
 
   const applyScheme = useCallback((scheme: ColorScheme) => {
     nativewindColorScheme.set(scheme);
@@ -32,11 +35,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const setColorScheme = useCallback((scheme: ColorScheme) => {
     setColorSchemeState(scheme);
     applyScheme(scheme);
+    AsyncStorage.setItem("find-my-bus-theme",scheme).catch(()=>{});
   }, [applyScheme]);
 
   useEffect(() => {
-    applyScheme(colorScheme);
-  }, [applyScheme, colorScheme]);
+    if(themeLoaded)applyScheme(colorScheme);
+  }, [applyScheme, colorScheme,themeLoaded]);
 
   const themeVariables = useMemo(
     () =>
