@@ -16,7 +16,7 @@ export type BusSeed = {
 };
 export type LiveBus = BusSeed & {
   latitude: number; longitude: number; currentStop: string; nextStop: string;
-  eta: number; speed: number; heading: number; lastUpdated: number;
+  eta: number; speed: number; heading: number; lastUpdated: number; delayMinutes?: number;
   /** Canonical progress from route origin to destination, independent of travel direction. */
   gpsProgress?: number; directionCandidate?: "FORWARD" | "REVERSE"; directionVotes?: number;
 };
