@@ -46,7 +46,7 @@ export default function NearbyScreen(){
  const liveNear=useMemo(()=>location?liveBuses.map(bus=>({bus,distance:distanceKm(location,bus)})).sort((a,b)=>a.distance-b.distance).slice(0,5):[],[liveBuses,location]);
  const locate=async()=>{
   if(locating)return;
-  setLocating(true);setMessage("Getting a fresh, high-accuracy GPS fix…");
+  setLocating(true);setLocation(null);setMessage("Getting a fresh, high-accuracy GPS fix…");
   try{
    let fix:Coordinates|null=null;
    if(Platform.OS==="web"){
