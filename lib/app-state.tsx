@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React,{createContext,useCallback,useContext,useEffect,useMemo,useState} from "react";
 import {advanceBus,hydrateBus,routeStopIds,STOPS,type LiveBus,type BusSeed,type Route,type Trip} from "./transport-data";
+import { projectGpsToRoute, distanceBetweenGpsPoints } from "./route-gps";
 type Alert={id:string;busId:string;stopName:string;threshold:number;enabled:boolean};
 type AppStateValue={buses:LiveBus[];routes:Route[];trips:Trip[];savedBuses:string[];savedRoutes:string[];savedStops:string[];alerts:Alert[];isOffline:boolean;demoLocation:boolean;toggleSaved:(kind:"bus"|"route"|"stop",id:string)=>void;addAlert:(busId:string,stopName:string)=>void;removeAlert:(id:string)=>void;setOffline:(v:boolean)=>void;setDemoLocation:(v:boolean)=>void;addRoute:(x:{id:string;label:string;origin:string;destination:string;stopNames:string[]})=>void;updateRoute:(id:string,x:{origin:string;destination:string;stopNames:string[];routePath?:{latitude:number;longitude:number}[];routeStops?:{name:string;latitude:number;longitude:number}[]})=>void;removeRoute:(id:string)=>void;addTrip:(x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number})=>void;updateTrip:(id:string,x:{routeId:string;busId:string;direction:"FORWARD"|"REVERSE";departureTime:string;arrivalTime:string;breakMinutes?:number})=>void;removeTrip:(id:string)=>void;removeBus:(id:string)=>void;updateBusTelemetry:(id:string,p:{latitude:number;longitude:number;speed:number;heading:number})=>void};
 const C=createContext<AppStateValue|null>(null);const KEY="find-my-bus-local-state-v2";
@@ -21,6 +22,23 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     const names=route?.stopNames?.length?route.stopNames:(bus.stopNames??[]);
     const aliases:Record<string,string>={"lalbagh (ksrtc bus stand)":"lalbagh","kadri park":"kadri","nanthoor":"nanthoor","kpt":"kpt","mallikatte":"mallikatte","bendoor":"bendoorwell","kankanady":"kankanady","pumpwell":"pumpwell","padil":"padil"};
     stops=names.map(name=>{const normalized=name.trim().toLowerCase();const stop=STOPS.find(item=>item.name.toLowerCase()===normalized||item.id===normalized.replace(/[^a-z0-9]+/g,"-")||item.id===aliases[normalized]);return stop?{name,latitude:stop.latitude,longitude:stop.longitude}:null;}).filter((stop):stop is {name:string;latitude:number;longitude:number}=>!!stop);
+  }
+  // Use the Admin-drawn road geometry when available; stop-to-stop chords are only a fallback.
+  const routeLine = route?.routePath?.length >= 2
+    ? route.routePath
+    : stops.map(stop => ({ latitude: stop.latitude, longitude: stop.longitude }));
+  const projection = projectGpsToRoute(p, routeLine, 120);
+  // Ignore GPS fixes too far from this bus route instead of teleporting the public marker.
+  if (routeLine.length >= 2 && !projection) return bus;
+  // Reject physically impossible jumps between consecutive accepted GPS fixes.
+  if (bus.gpsProgress !== undefined) {
+    const elapsedSeconds = Math.max(1, (Date.now() - bus.lastUpdated) / 1000);
+    const jumpMeters = distanceBetweenGpsPoints(
+      { latitude: bus.latitude, longitude: bus.longitude },
+      { latitude: p.latitude, longitude: p.longitude },
+    );
+    const plausibleMeters = Math.max(120, (Math.max(0, p.speed) / 3.6) * elapsedSeconds * 2.5 + 45);
+    if (elapsedSeconds <= 45 && jumpMeters > plausibleMeters) return bus;
   }
   let rawProgress=bus.gpsProgress??bus.progress??0,bestDistance=Infinity,bestIndex=0,bestLocal=0;
   if(stops.length>=2){
@@ -59,18 +77,9 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const nextStop=travelStops[Math.min(segment+1,travelStops.length-1)]?.name??currentStop;
   const remainingStops=Math.max(0,travelStops.length-1-Math.floor(scaled));
   const eta=Math.max(1,Math.round(remainingStops*4+Math.max(0,1-(scaled%1))*3));
-  // Snap the public marker to the closest point on the configured route. Never publish an off-route raw GPS fix.
-  let displayLatitude=p.latitude,displayLongitude=p.longitude;
-  if(stops.length>=2){
-    const a=stops[bestIndex],b=stops[bestIndex+1];
-    const latScale=111320,lonScale=111320*Math.cos(p.latitude*Math.PI/180);
-    const ax=(a.longitude-p.longitude)*lonScale,ay=(a.latitude-p.latitude)*latScale;
-    const bx=(b.longitude-p.longitude)*lonScale,by=(b.latitude-p.latitude)*latScale;
-    const dx=bx-ax,dy=by-ay,len=dx*dx+dy*dy||1;
-    const t=Math.max(0,Math.min(1,-(ax*dx+ay*dy)/len));
-    displayLatitude=a.latitude+(b.latitude-a.latitude)*t;
-    displayLongitude=a.longitude+(b.longitude-a.longitude)*t;
-  }
+  // Display only the projected point on the Admin-drawn route (or stop-line fallback).
+  let displayLatitude = projection?.latitude ?? p.latitude;
+  let displayLongitude = projection?.longitude ?? p.longitude;
   // Estimate remaining time from the active scheduled trip's timetable, adjusted by observed GPS progress.
   let calculatedEta=eta;
   const activeTrip=trips.find(t=>t.id===bus.tripId)||trips.find(t=>t.routeId===bus.routeId&&t.busId===bus.id&&t.direction===direction);
