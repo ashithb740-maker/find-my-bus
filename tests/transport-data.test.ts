@@ -85,3 +85,12 @@ describe("GPS route projection", () => {
     )).toBeNull();
   });
 });
+
+
+describe("live GPS versus demo movement", () => {
+  it("does not overwrite a bus after real GPS has been received", async () => {
+    const { advanceBus } = await import("../lib/transport-data");
+    const liveBus = { id: "LIVE-1", routeId: "r1", vehicle: "LIVE-1", departureTime: "07:00", lastTripTime: "08:00", progress: 0.5, status: "ON TIME" as const, latitude: 12.87, longitude: 74.88, currentStop: "Padil", nextStop: "Pumpwell", eta: 5, speed: 20, heading: 90, lastUpdated: Date.now(), gpsSource: "LIVE" as const, gpsUpdatedAt: Date.now() };
+    expect(advanceBus(liveBus)).toBe(liveBus);
+  });
+});
