@@ -79,8 +79,9 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const travelProgress=direction==="REVERSE"?1-rawProgress:rawProgress;
   const scaled=Math.max(0,Math.min(.999,travelProgress))*Math.max(1,travelStops.length-1);
   const segment=Math.min(Math.floor(scaled),Math.max(0,travelStops.length-2));
-  const currentStop=travelStops[segment]?.name??bus.currentStop;
-  const nextStop=travelStops[Math.min(segment+1,travelStops.length-1)]?.name??currentStop;
+  const nearestIndex=p.offRoute&&p.nearestStop?travelStops.findIndex(stop=>normalizeStopName(stop.name)===normalizeStopName(p.nearestStop!.name)):-1;
+  const currentStop=nearestIndex>=0?travelStops[nearestIndex].name:(travelStops[segment]?.name??bus.currentStop);
+  const nextStop=nearestIndex>=0?travelStops[Math.min(nearestIndex+1,travelStops.length-1)].name:(travelStops[Math.min(segment+1,travelStops.length-1)]?.name??currentStop);
   const targetStop=travelStops[Math.min(segment+1,travelStops.length-1)];
   const targetDistanceKm=targetStop?Math.hypot((targetStop.latitude-p.latitude)*111.32,(targetStop.longitude-p.longitude)*111.32*Math.cos(p.latitude*Math.PI/180)):0;
   const eta=p.speed>=2?Math.max(1,Math.round(targetDistanceKm/p.speed*60)):0;
