@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import React,{createContext,useCallback,useContext,useEffect,useMemo,useState} from "react";
+import React,{createContext,useCallback,useContext,useEffect,useMemo,useRef,useState} from "react";
 import {Platform} from "react-native";
 import {driverApi} from "./driver-auth";
 import {advanceBus,hydrateBus,routeStopIds,STOPS,type LiveBus,type BusSeed,type Route,type Trip} from "./transport-data";
@@ -14,9 +14,11 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
  useEffect(()=>{let active=true;const load=async()=>{let localHasData=false;try{const s=await AsyncStorage.getItem(KEY);if(s){const p=JSON.parse(s);localHasData=(p.routes?.length??0)>0||(p.trips?.length??0)>0||(p.buses?.length??0)>0;if(!active)return;setSavedBuses(p.savedBuses??[]);setSavedRoutes(p.savedRoutes??[]);setSavedStops(p.savedStops??[]);setAlerts(p.alerts??[]);setOffline(!!p.isOffline);setDemoLocation(false);setRoutes(p.routes??[]);setTrips(p.trips??[]);setBuses((p.buses??[]).map((b:BusSeed)=>hydrateBus(b)));}}catch{}finally{if(active)setHydrated(true);}try{const response=await fetch(`${API_BASE_URL}/api/transport`,{headers:{Accept:"application/json"}});if(response.ok){const remote=await response.json();if(active&&remote?.exists===true&&Array.isArray(remote.routes)&&Array.isArray(remote.trips)&&Array.isArray(remote.buses)){const remoteHasData=remote.routes.length>0||remote.trips.length>0||remote.buses.length>0;if(remoteHasData||!localHasData){setRoutes(remote.routes);setTrips(remote.trips);setBuses(remote.buses.map((b:BusSeed)=>hydrateBus(b)));}}}}catch{}finally{if(active)setRemoteReady(true);}};void load();return()=>{active=false;}},[]);
  // Demo movement is opt-in and must never simulate an Admin-scheduled bus trip. In particular, a passenger session must not animate a bus using fake coordinates while waiting for the driver GPS feed.\n useEffect(()=>{const t=setInterval(()=>{if(!isOffline&&demoLocation)setBuses(c=>c.map(bus=>bus.tripId?bus:advanceBus(bus)));},4000);return()=>clearInterval(t)},[isOffline,demoLocation]);
  useEffect(()=>{if(!hydrated)return;const snapshot={savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,routes,trips,buses:buses.map(({latitude,longitude,currentStop,nextStop,eta,speed,heading,lastUpdated,gpsSource,gpsUpdatedAt,...seed})=>seed)};AsyncStorage.setItem(KEY,JSON.stringify(snapshot)).catch(()=>{});if(remoteReady){fetch(`${API_BASE_URL}/api/transport`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({routes,trips,buses:snapshot.buses})}).catch(()=>{});}},[savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,routes,trips,buses,hydrated,remoteReady]);
+ const routesRef=useRef(routes),tripsRef=useRef(trips);
+ routesRef.current=routes;tripsRef.current=trips;
  const updateBusTelemetry=useCallback((id:string,p:{latitude:number;longitude:number;speed:number;heading:number;gpsUpdatedAt?:number})=>setBuses(current=>current.map(bus=>{
   if(bus.id!==id)return bus;
-  const route=routes.find(item=>item.id===bus.routeId);
+  const route=routesRef.current.find(item=>item.id===bus.routeId);
   // Keep one canonical stop order (Lalbagh -> Padil). Direction is inferred from GPS progress.
   let stops=route?.routeStops?.length
     ? route.routeStops.map(stop=>({name:stop.name,latitude:Number(stop.latitude),longitude:Number(stop.longitude)})).filter(stop=>Number.isFinite(stop.latitude)&&Number.isFinite(stop.longitude))
@@ -85,7 +87,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   let displayLongitude = projection?.longitude ?? p.longitude;
   // Estimate remaining time from the active scheduled trip's timetable, adjusted by observed GPS progress.
   let calculatedEta=eta;
-  const activeTrip=trips.find(t=>t.id===bus.tripId)||trips.find(t=>t.routeId===bus.routeId&&t.busId===bus.id&&t.direction===direction);
+  const activeTrip=tripsRef.current.find(t=>t.id===bus.tripId)||tripsRef.current.find(t=>t.routeId===bus.routeId&&t.busId===bus.id&&t.direction===direction);
   if(activeTrip){
     const toMinutes=(value:string)=>{const m=value.trim().match(/^(\\d{1,2}):(\\d{2})(?:\\s*(AM|PM))?$/i);if(!m)return null;let h=Number(m[1]),min=Number(m[2]);if(m[3]){const ap=m[3].toUpperCase();h=h%12+(ap==="PM"?12:0);}return h*60+min;};
     const start=toMinutes(activeTrip.departureTime),end=toMinutes(activeTrip.arrivalTime);
@@ -121,7 +123,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     }
   }
   return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,status:detectedStatus,delayMinutes,gpsSource:"LIVE" as const,gpsUpdatedAt:p.gpsUpdatedAt??Date.now(),lastUpdated:Date.now()};
-})),[routes,trips]);
+})),[]);
  // GPS ownership lives at the application root, not inside the Driver screen.
  // Navigating to Passenger therefore does not tear down the driver's location watcher.
  useEffect(()=>{
@@ -159,7 +161,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   };
   void start();
   return()=>{cancelled=true;stop();};
- },[driverTripBusId,driverTripStatus,updateBusTelemetry]);
+ },[driverTripBusId,driverTripStatus]);
  const startDriverTrip=useCallback((busId:string)=>{setDriverTripBusId(busId);setDriverTripStatus("IN PROGRESS");setDemoLocation(false);},[]);
  const pauseDriverTrip=useCallback(()=>setDriverTripStatus("PAUSED"),[]);
  const endDriverTrip=useCallback(()=>{setDriverTripStatus("READY");setDriverTripBusId(null);setDriverGpsStatus("OFF");},[]);
