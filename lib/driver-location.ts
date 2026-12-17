@@ -19,7 +19,7 @@ async function publishLocation(session: GpsSession, coords: LocationPayload) {
     speed: Math.max(0, Math.round((coords.speed ?? 0) * 3.6)),
     heading: Math.round(coords.heading ?? session.heading),
   };
-  const response = await fetch("https://find--my--bus.vercel.app/api/gps", {
+  // Web previews must talk to their own deployment API; APK builds use production.\n  const gpsApiUrl = Platform.OS === "web" && typeof window !== "undefined"\n    ? `${window.location.origin}/api/gps`\n    : "https://find--my--bus.vercel.app/api/gps";\n  const response = await fetch(gpsApiUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
