@@ -84,7 +84,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   }
   // Only report delay while a scheduled trip is active and GPS is genuinely fresh.
   let delayMinutes: number | undefined;
-  let detectedStatus = bus.status;
+  let detectedStatus = bus.status === "DELAYED" ? "ON TIME" : bus.status;
   if (activeTrip && bus.gpsProgress !== undefined && Date.now() - bus.lastUpdated <= 120000) {
     const toMinutes = (value:string) => {
       const match = value.trim().match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
@@ -108,7 +108,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
       }
     }
   }
-  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,status:detectedStatus,delayMinutes,lastUpdated:bus.lastUpdated};
+  return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta:calculatedEta,status:detectedStatus,delayMinutes,lastUpdated:Date.now()};
 })),[routes,trips]);
  const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
