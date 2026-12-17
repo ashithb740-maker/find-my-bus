@@ -62,10 +62,13 @@ export default function AlertsScreen(){
    }
   }
   for(const bus of buses){
-   const key="delay:"+bus.id;
-   if(bus.status!=="DELAYED"){sent.current.delete(key);continue;}
-   if(!bus.gpsLive||bus.gpsOffRoute||Date.now()-bus.lastUpdated>45000||sent.current.has(key))continue;
-   notify(key,"Bus delay update",bus.id+" is running behind its published timetable. Check live tracking for the latest position.",{busId:bus.id,type:"delay"});
+   const baseKey="delay:"+bus.id;
+   if(bus.status!=="DELAYED"||!bus.delayMinutes){for(const key of [...sent.current])if(key.startsWith(baseKey+":"))sent.current.delete(key);continue;}
+   if(!bus.gpsLive||bus.gpsOffRoute||Date.now()-bus.lastUpdated>45000)continue;
+   const delayBucket=Math.floor(bus.delayMinutes/5)*5;
+   const key=baseKey+":"+delayBucket;
+   if(sent.current.has(key))continue;
+   notify(key,"⚠️ Bus running late",bus.id+" is approximately "+bus.delayMinutes+" minutes behind its timetable. Next stop: "+bus.nextStop+". Estimated arrival: "+bus.eta+" minute(s).",{busId:bus.id,type:"delay",delayMinutes:String(bus.delayMinutes)});
   }
  },[enabled,alerts,buses,trips,now]);
  const liveCount=alerts.filter(a=>buses.some(b=>b.id===a.busId&&b.gpsLive&&!b.gpsOffRoute&&Date.now()-b.lastUpdated<45000)).length;
