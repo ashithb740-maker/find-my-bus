@@ -83,7 +83,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     }
   }
   return {...bus,...p,latitude:displayLatitude,longitude:displayLongitude,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,lastUpdated:Date.now()};
-})),[routes]);
+})),[routes,trips]);
  const value=useMemo<AppStateValue>(()=>({buses,routes,trips,savedBuses,savedRoutes,savedStops,alerts,isOffline,demoLocation,
  toggleSaved:(k,id)=>{const s=k==="bus"?setSavedBuses:k==="route"?setSavedRoutes:setSavedStops;s(c=>c.includes(id)?c.filter(x=>x!==id):[...c,id]);},
  addAlert:(busId,stopName)=>setAlerts(c=>c.some(x=>x.busId===busId&&x.stopName===stopName)?c:[...c,{id:`${busId}-${stopName}`,busId,stopName,threshold:5,enabled:true}]),
