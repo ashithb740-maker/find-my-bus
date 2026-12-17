@@ -30,12 +30,17 @@ export default function BusDetailScreen() {
         if (!response.ok) return;
         const gps = await response.json();
         if (!active || !Number.isFinite(gps.latitude) || !Number.isFinite(gps.longitude)) return;
-        updateBusTelemetry(String(id), { latitude: gps.latitude, longitude: gps.longitude, speed: Number(gps.speed) || 0, heading: Number(gps.heading) || 0 });
-        setGpsUpdatedAt(Number(gps.updatedAt) || Date.now());
+        const serverUpdatedAt = Number(gps.updatedAt) || 0;
+        if (!serverUpdatedAt || Date.now() - serverUpdatedAt > 30000) {
+          setGpsUpdatedAt(serverUpdatedAt || null);
+          return;
+        }
+        updateBusTelemetry(String(id), { latitude: gps.latitude, longitude: gps.longitude, speed: Number(gps.speed) || 0, heading: Number(gps.heading) || 0, gpsUpdatedAt: serverUpdatedAt });
+        setGpsUpdatedAt(serverUpdatedAt);
       } catch { /* Keep the last known location if temporarily offline. */ }
     };
     void refresh();
-    const timer = setInterval(refresh, 5000);
+    const timer = setInterval(refresh, 2500);
     return () => { active = false; clearInterval(timer); };
   }, [id, updateBusTelemetry]);
   const bus = useMemo(() => id ? buses.find((item) => item.id.toLowerCase() === decodeURIComponent(id).toLowerCase()) : undefined, [buses, id]);
