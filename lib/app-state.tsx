@@ -10,6 +10,36 @@ const C=createContext<AppStateValue|null>(null);const KEY="find-my-bus-local-sta
 const API_BASE_URL=(process.env.EXPO_PUBLIC_API_BASE_URL||"https://find-my-bus-api-8yqn.onrender.com").replace(/\/$/,"");
 const GPS_API_BASE_URL="https://find--my--bus.vercel.app";
 function clockMinutes(value:string){const m=value.trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);if(!m)return null;let h=Number(m[1])%12;if(m[3]?.toUpperCase()==="PM")h+=12;return h*60+Number(m[2]);}
+
+// Published 61K timetable supplied by the project owner. Times are checkpoints,
+// not guessed arrivals. Intermediate stops are interpolated only between checkpoints.
+const SIXTY_ONE_K_TIMETABLE={
+ FORWARD:{
+  stops:["Lalbagh","Nanthoor","Pumpwell"],
+  times:[["7:25 AM","7:35 AM","7:45 AM"],["9:15 AM","9:25 AM","9:35 AM"],["11:20 AM","11:30 AM","11:40 AM"],["2:45 PM","3:00 PM","3:10 PM"],["4:50 PM","5:00 PM","5:10 PM"]]
+ },
+ REVERSE:{
+  stops:["Padil","Pumpwell","Nanthoor","Lalbagh"],
+  times:[["7:55 AM","8:10 AM","8:25 AM","8:35 AM"],["9:55 AM","10:10 AM","10:25 AM","10:35 AM"],["12:20 PM","12:35 PM","12:45 PM","1:00 PM"],["3:30 PM","3:40 PM","3:55 PM","4:05 PM"],["5:30 PM","5:40 PM","5:55 PM","6:05 PM"]]
+ }
+} as const;
+function timetableStopMinutes(routeId:string,direction:"FORWARD"|"REVERSE",departureTime:string,stopName:string,orderedStopNames:string[]){
+ if(routeId!=="61K")return null;
+ const chart=SIXTY_ONE_K_TIMETABLE[direction];
+ const departure=clockMinutes(departureTime);
+ if(departure===null)return null;
+ const serviceIndex=chart.times.findIndex(row=>clockMinutes(row[0])===departure);
+ if(serviceIndex<0)return null;
+ const anchors=chart.stops.map((name,index)=>({name:normalizeStopName(name),index:orderedStopNames.findIndex(value=>normalizeStopName(value)===normalizeStopName(name)),minutes:clockMinutes(chart.times[serviceIndex][index])}));
+ const target=orderedStopNames.findIndex(value=>normalizeStopName(value)===normalizeStopName(stopName));
+ if(target<0)return null;
+ const exact=anchors.find(anchor=>anchor.index===target);
+ if(exact)return exact.minutes;
+ const before=[...anchors].filter(anchor=>anchor.index>=0&&anchor.index<target).sort((a,b)=>b.index-a.index)[0];
+ const after=[...anchors].filter(anchor=>anchor.index>target).sort((a,b)=>a.index-b.index)[0];
+ if(!before||!after||before.minutes===null||after.minutes===null||after.index===before.index)return null;
+ return Math.round(before.minutes+(after.minutes-before.minutes)*(target-before.index)/(after.index-before.index));
+}
 export function AppStateProvider({children}:{children:React.ReactNode}){
  const [buses,setBuses]=useState<LiveBus[]>([]),[routes,setRoutes]=useState<Route[]>([]),[trips,setTrips]=useState<Trip[]>([]),[savedBuses,setSavedBuses]=useState<string[]>([]),[savedRoutes,setSavedRoutes]=useState<string[]>([]),[savedStops,setSavedStops]=useState<string[]>([]),[alerts,setAlerts]=useState<Alert[]>([]),[isOffline,setOffline]=useState(false),[demoLocation,setDemoLocation]=useState(false),[hydrated,setHydrated]=useState(false),[remoteReady,setRemoteReady]=useState(false);
  useEffect(()=>{let active=true;const load=async()=>{let localHasData=false;try{const s=await AsyncStorage.getItem(KEY);if(s){const p=JSON.parse(s);localHasData=(p.routes?.length??0)>0||(p.trips?.length??0)>0||(p.buses?.length??0)>0;if(!active)return;setSavedBuses(p.savedBuses??[]);setSavedRoutes(p.savedRoutes??[]);setSavedStops(p.savedStops??[]);setAlerts(p.alerts??[]);setOffline(!!p.isOffline);setDemoLocation(p.demoLocation!==false);setRoutes(p.routes??[]);setTrips((p.trips??[]).map((t:Trip)=>cleanTripStopTimes(t)));setBuses((p.buses??[]).map((b:BusSeed)=>hydrateBus(b)));}}catch{}finally{if(active)setHydrated(true);}try{const response=await fetch(`${API_BASE_URL}/api/transport`,{headers:{Accept:"application/json"}});if(response.ok){const remote=await response.json();if(active&&remote?.exists===true&&Array.isArray(remote.routes)&&Array.isArray(remote.trips)&&Array.isArray(remote.buses)){const remoteHasData=remote.routes.length>0||remote.trips.length>0||remote.buses.length>0;if(remoteHasData||!localHasData){setRoutes(remote.routes);setTrips(remote.trips.map((t:Trip)=>cleanTripStopTimes(t)));setBuses(remote.buses.map((b:BusSeed)=>hydrateBus(b)));}}}}catch{}finally{if(active)setRemoteReady(true);}};void load();return()=>{active=false;}},[]);
@@ -84,7 +114,7 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
   const currentStop=nearestIndex>=0?travelStops[nearestIndex].name:(travelStops[segment]?.name??bus.currentStop);
   const nextStop=nearestIndex>=0?travelStops[Math.min(nearestIndex+1,travelStops.length-1)].name:(travelStops[Math.min(segment+1,travelStops.length-1)]?.name??currentStop);
   const targetStop=travelStops[Math.min(segment+1,travelStops.length-1)];
-  const scheduledTrip=trips.find(t=>t.id===bus.tripId)??trips.find(t=>t.busId===bus.id&&t.routeId===bus.routeId&&t.direction===direction);
+  const scheduledTrip=trips.find(t=>t.id===bus.tripId)??trips.filter(t=>t.busId===bus.id&&t.routeId===bus.routeId&&t.direction===direction).sort((a,b)=>Math.abs((clockMinutes(a.departureTime)??0)-(clockMinutes(bus.departureTime)??0))-Math.abs((clockMinutes(b.departureTime)??0)-(clockMinutes(bus.departureTime)??0)))[0];
   // Estimate distance along the configured route geometry, not a straight line through buildings.
   const routePath=(route?.routePath?.length??0)>=2
     ? route!.routePath!.filter(point=>Number.isFinite(Number(point.latitude))&&Number.isFinite(Number(point.longitude))).map(point=>({latitude:Number(point.latitude),longitude:Number(point.longitude)}))
@@ -127,13 +157,17 @@ export function AppStateProvider({children}:{children:React.ReactNode}){
     : (bus.etaSpeed&&bus.lastMovingAt&&nowMs-bus.lastMovingAt<90000 ? bus.etaSpeed : 0);
   const lastMovingAt=movingSpeed>=2?nowMs:bus.lastMovingAt;
   const liveEta=etaSpeed>=2?Math.max(1,Math.round((routeDistanceMetres/1000)/etaSpeed*60)):0;
-  // When stopped, use the trip's published timing for this exact next stop if it is still ahead.
+  // Published timetable is the primary ETA source. Use exact admin stop-times
+  // first; for 61K, use the supplied checkpoint chart and interpolate only between
+  // published checkpoints. Live route-speed ETA is a fallback when no chart time exists.
   const scheduledStop=scheduledTrip?.stopTimes?.find(item=>normalizeStopName(item.stopName)===normalizeStopName(nextStop));
-  const scheduledStopMinutes=scheduledStop?clockMinutes(scheduledStop.time):null;
+  const orderedStopNames=travelStops.map(stop=>stop.name);
+  const chartMinutes=scheduledTrip?timetableStopMinutes(bus.routeId,direction,scheduledTrip.departureTime,nextStop,orderedStopNames):null;
+  const scheduledStopMinutes=scheduledStop?clockMinutes(scheduledStop.time):chartMinutes;
   const now=new Date(),nowMinutes=now.getHours()*60+now.getMinutes();
-  let scheduledEta=0;
-  if(scheduledStopMinutes!==null){const difference=(scheduledStopMinutes-nowMinutes+1440)%1440;if(difference>0&&difference<=180)scheduledEta=difference;}
-  const eta=liveEta||scheduledEta||0;
+  const scheduledDifference=scheduledStopMinutes===null?0:scheduledStopMinutes-nowMinutes;
+  const scheduledEta=scheduledDifference>0&&scheduledDifference<=180?scheduledDifference:0;
+  const eta=scheduledEta||liveEta||0;
   let status:BusSeed["status"]=bus.status==="STOPPED"?"STOPPED":"ON TIME";
   if(scheduledTrip){const departure=clockMinutes(scheduledTrip.departureTime),arrival=clockMinutes(scheduledTrip.arrivalTime);if(departure!==null&&arrival!==null){const planned=(arrival-departure+1440)%1440,elapsed=(new Date().getHours()*60+new Date().getMinutes())-departure;if(planned>0&&elapsed>5&&travelProgress<Math.min(1,elapsed/planned)-0.12)status="DELAYED";}}
   return {...bus,latitude:p.latitude,longitude:p.longitude,speed:p.speed,heading:p.heading,lastUpdated:p.updatedAt??nowMs,gpsLive:true,gpsOffRoute:!!p.offRoute,nearestStop:p.nearestStop??bus.nearestStop??null,etaSpeed,lastMovingAt,direction,progress:travelProgress,gpsProgress:rawProgress,directionCandidate,directionVotes,currentStop,nextStop,eta,status};
