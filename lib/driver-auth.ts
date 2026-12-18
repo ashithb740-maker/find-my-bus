@@ -8,5 +8,12 @@ async function set(k:string,v:string){if(Platform.OS==="web"){if(typeof window!=
 async function del(k:string){if(Platform.OS==="web"){if(typeof window!=="undefined")window.localStorage.removeItem(k);}else await AsyncStorage.removeItem(k);}
 export const getDriverToken=()=>get(TOKEN),setDriverToken=(v:string)=>set(TOKEN,v),clearDriverToken=()=>del(TOKEN);
 export const getAdminPin=()=>get(ADMIN),setAdminPin=(v:string)=>set(ADMIN,v),clearAdminPin=()=>del(ADMIN);
-export async function driverApi(path:string,init:RequestInit={},token?:string|null){const t=token===undefined?await getDriverToken():token;const headers=new Headers(init.headers||{});if(init.body&&!headers.has("Content-Type"))headers.set("Content-Type","application/json");if(t)headers.set("Authorization",`Bearer ${t}`);const r=await fetch(DRIVER_API_BASE+path,{...init,headers});const d=await r.json().catch(()=>({error:"Unexpected server response"}));if(!r.ok)throw new Error(d.error||"Request failed");return d;}
-export async function adminApi(path:string,init:RequestInit={}){const pin=await getAdminPin(),headers=new Headers(init.headers||{});headers.set("X-Admin-Pin",pin||"");if(init.body&&!headers.has("Content-Type"))headers.set("Content-Type","application/json");const r=await fetch(DRIVER_API_BASE+path,{...init,headers});const d=await r.json().catch(()=>({error:"Unexpected server response"}));if(!r.ok)throw new Error(d.error||"Admin request failed");return d;}
+async function requestWithTimeout(url:string,init:RequestInit){
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),75000);
+ try{return await fetch(url,{...init,signal:controller.signal});}
+ catch(error){if(controller.signal.aborted)throw new Error("The server is taking too long to respond. Please wait a moment and try signing in again.");throw new Error("Unable to connect to the server. Check your internet connection and try again.");}
+ finally{clearTimeout(timer);}
+}
+export async function driverApi(path:string,init:RequestInit={},token?:string|null){const t=token===undefined?await getDriverToken():token;const headers=new Headers(init.headers||{});if(init.body&&!headers.has("Content-Type"))headers.set("Content-Type","application/json");if(t)headers.set("Authorization",`Bearer ${t}`);const r=await requestWithTimeout(DRIVER_API_BASE+path,{...init,headers});const d=await r.json().catch(()=>({error:"Unexpected server response"}));if(!r.ok)throw new Error(d.error||"Request failed");return d;}
+export async function adminApi(path:string,init:RequestInit={}){const pin=await getAdminPin(),headers=new Headers(init.headers||{});headers.set("X-Admin-Pin",pin||"");if(init.body&&!headers.has("Content-Type"))headers.set("Content-Type","application/json");const r=await requestWithTimeout(DRIVER_API_BASE+path,{...init,headers});const d=await r.json().catch(()=>({error:"Unexpected server response"}));if(!r.ok)throw new Error(d.error||"Admin request failed");return d;}
